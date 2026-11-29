@@ -54,3 +54,15 @@ class RentalRequest(Base):
     borrowerid = Column(Integer, nullable=False)
     status = Column(String, nullable=False)
     requestedat = Column(DateTime, server_default=func.now())
+
+
+# ---------- Rentals (used by "delete listing", SCRUM-25) ----------
+# The table already exists in Supabase. Only the columns delete needs are listed.
+# Whoever builds the rentals feature: add your other columns HERE instead of
+# making a second class for the same table.
+
+class Rental(Base):
+    __tablename__ = "rentals"
+
+    rentalid = Column(Integer, primary_key=True, autoincrement=True)
+    listingid = Column(Integer, nullable=False)

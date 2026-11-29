@@ -129,6 +129,34 @@ class ListingApi {
     }
     throw AuthException(detail ?? 'Could not load your listings (${res.statusCode})');
   }
+
+  /// DELETE /listings/{id}: delete one of my listings (SCRUM-25).
+  /// Returns quietly on success, throws on any error.
+  Future<void> deleteListing({
+    required String token,
+    required int listingId,
+  }) async {
+    final http.Response res;
+    try {
+      res = await _client
+          .delete(
+            Uri.parse('$apiBaseUrl/listings/$listingId'),
+            headers: {'Authorization': 'Bearer $token'},
+          )
+          .timeout(const Duration(seconds: 15));
+    } catch (_) {
+      throw AuthException(AuthMessages.serverUnreachable);
+    }
+
+    if (res.statusCode == 200) return; // deleted
+
+    // 403 / 404 / 409 come with a message from the server in "detail".
+    final detail = _detail(res.body);
+    if (res.statusCode == 401) {
+      throw SessionExpiredException(detail ?? 'Session expired. Please log in again');
+    }
+    throw AuthException(detail ?? 'Could not delete the listing (${res.statusCode})');
+  }
   /// FastAPI errors look like {"detail": "message"}. Returns the message, or null.
   String? _detail(String body) {
     try {
