@@ -273,3 +273,109 @@ def test_edit_bad_photo_is_400(client, registered_user):
 def test_edit_must_be_logged_in(client, registered_user):
     listing_id = post_and_get_id(client, login_token(client))
     assert put_listing(client, None, listing_id).status_code == 401
+
+# ---------- Delete a listing (SCRUM-25) ----------
+
+from cloudinary_utils import public_id_from_url
+from listings import MSG_HAS_RENTALS, MSG_NOT_AVAILABLE_DELETE, MSG_NOT_OWNER_DELETE
+from models import Rental, RentalRequest
+
+
+def delete_listing(client, token, listing_id):
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    return client.delete(f"/listings/{listing_id}", headers=headers)
+
+
+@patch("listings.delete_listing_photo")
+def test_delete_removes_listing_its_requests_and_photo(delete_photo, client, db_session, registered_user):
+    token = login_token(client)
+    listing_id = post_and_get_id(client, token)
+    keep_id = post_and_get_id(client, token)  # a second listing that must stay
+
+    # Two borrowers asked to rent the first listing, one asked for the second.
+    db_session.add_all([
+        RentalRequest(listingid=listing_id, borrowerid=2, status="pending"),
+        RentalRequest(listingid=listing_id, borrowerid=3, status="pending"),
+        RentalRequest(listingid=keep_id, borrowerid=2, status="pending"),
+    ])
+    db_session.commit()
+
+    res = delete_listing(client, token, listing_id)
+    assert res.status_code == 200
+
+    ids_left = [i["id"] for i in get_mine(client, token).json()["data"]["items"]]
+    assert ids_left == [keep_id]
+    db_session.expire_all()
+    requests_left = db_session.query(RentalRequest).all()
+    assert [r.listingid for r in requests_left] == [keep_id]
+    delete_photo.assert_called_once_with(FAKE_URL)
+
+
+@patch("listings.delete_listing_photo", side_effect=Exception("Cloudinary is down"))
+def test_delete_still_works_when_cloudinary_fails(_delete_photo, client, registered_user):
+    token = login_token(client)
+    listing_id = post_and_get_id(client, token)
+
+    assert delete_listing(client, token, listing_id).status_code == 200
+    assert get_mine(client, token).json()["data"]["items"] == []
+
+
+@patch("listings.delete_listing_photo")
+def test_delete_missing_listing_is_404(delete_photo, client, registered_user):
+    res = delete_listing(client, login_token(client), 9999)
+    assert res.status_code == 404
+    assert res.json()["detail"] == MSG_NOT_FOUND
+    delete_photo.assert_not_called()
+
+
+@patch("listings.delete_listing_photo")
+def test_delete_someone_elses_listing_is_403(delete_photo, client, registered_user):
+    ali_token = login_token(client)
+    listing_id = post_and_get_id(client, ali_token)
+
+    res = delete_listing(client, other_user_token(client), listing_id)  # Sara tries
+    assert res.status_code == 403
+    assert res.json()["detail"] == MSG_NOT_OWNER_DELETE
+    assert len(get_mine(client, ali_token).json()["data"]["items"]) == 1
+    delete_photo.assert_not_called()
+
+
+@patch("listings.delete_listing_photo")
+def test_delete_not_available_is_409(delete_photo, client, db_session, registered_user):
+    token = login_token(client)
+    listing_id = post_and_get_id(client, token)
+    listing = db_session.get(Listing, listing_id)
+    listing.status = "rented"
+    db_session.commit()
+
+    res = delete_listing(client, token, listing_id)
+    assert res.status_code == 409
+    assert res.json()["detail"] == MSG_NOT_AVAILABLE_DELETE
+    delete_photo.assert_not_called()
+
+
+@patch("listings.delete_listing_photo")
+def test_delete_listing_that_was_rented_before_is_409(delete_photo, client, db_session, registered_user):
+    token = login_token(client)
+    listing_id = post_and_get_id(client, token)
+    db_session.add(Rental(listingid=listing_id))  # an old, finished rental
+    db_session.commit()
+
+    res = delete_listing(client, token, listing_id)
+    assert res.status_code == 409
+    assert res.json()["detail"] == MSG_HAS_RENTALS
+    assert len(get_mine(client, token).json()["data"]["items"]) == 1
+    delete_photo.assert_not_called()
+
+
+def test_delete_must_be_logged_in(client, registered_user):
+    listing_id = post_and_get_id(client, login_token(client))
+    assert delete_listing(client, None, listing_id).status_code == 401
+
+
+def test_public_id_from_url():
+    url = "https://res.cloudinary.com/demo/image/upload/v1732/campusconnect/listings/abc.jpg"
+    assert public_id_from_url(url) == "campusconnect/listings/abc"
+    assert public_id_from_url("https://res.cloudinary.com/test/image/upload/fake.png") == "fake"
+    assert public_id_from_url("") is None
+    assert public_id_from_url("not a cloudinary link") is None

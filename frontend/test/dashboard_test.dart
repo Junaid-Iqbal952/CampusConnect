@@ -19,8 +19,17 @@ class FakeListingApi extends ListingApi {
   final Exception? error;
   String? tokenUsed;
   int loadCount = 0; // how many times the dashboard asked for my listings
+  final Exception? deleteError; // set this to make delete fail
+  final List<int> deletedIds = []; // which listings the dashboard asked to delete
 
-  FakeListingApi({this.items = const [], this.error});
+  FakeListingApi({this.items = const [], this.error, this.deleteError});
+
+  @override
+  Future<void> deleteListing({required String token, required int listingId}) async {
+    tokenUsed = token;
+    if (deleteError != null) throw deleteError!;
+    deletedIds.add(listingId);
+  }
 
   @override
   Future<List<Listing>> getMyListings(String token) async {
@@ -148,5 +157,62 @@ void main() {
     );
     await openDashboard(tester, FakeListingApi(items: [rented]));
     expect(find.byKey(const Key('edit_listing_2')), findsNothing);
+    expect(find.byKey(const Key('delete_listing_2')), findsNothing);
+  });
+
+  // ---------- Delete (SCRUM-25) ----------
+
+  testWidgets('Delete asks first, then removes the card and shows a snackbar',
+      (tester) async {
+    final api = FakeListingApi(items: [
+      fakeListing(1, 'Casio calculator'),
+      fakeListing(2, 'Lab coat'),
+    ]);
+    await openDashboard(tester, api);
+
+    await tester.tap(find.byKey(const Key('delete_listing_1')));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete listing?'), findsOneWidget);
+    expect(api.deletedIds, isEmpty); // nothing deleted until I say yes
+
+    await tester.tap(find.byKey(const Key('confirm_delete')));
+    await tester.pumpAndSettle();
+
+    expect(api.deletedIds, [1]);
+    expect(api.tokenUsed, 'my-token');
+    expect(find.text('Casio calculator'), findsNothing);
+    expect(find.text('Lab coat'), findsOneWidget); // the other card stays
+    expect(find.text('Listing deleted'), findsOneWidget);
+  });
+
+  testWidgets('Cancel keeps the listing', (tester) async {
+    final api = FakeListingApi(items: [fakeListing(1, 'Casio calculator')]);
+    await openDashboard(tester, api);
+
+    await tester.tap(find.byKey(const Key('delete_listing_1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('cancel_delete')));
+    await tester.pumpAndSettle();
+
+    expect(api.deletedIds, isEmpty);
+    expect(find.text('Casio calculator'), findsOneWidget);
+  });
+
+  testWidgets('if the server says no, the card stays and the reason shows',
+      (tester) async {
+    const reason = "This listing has been rented before, so it can't be deleted";
+    final api = FakeListingApi(
+      items: [fakeListing(1, 'Casio calculator')],
+      deleteError: AuthException(reason),
+    );
+    await openDashboard(tester, api);
+
+    await tester.tap(find.byKey(const Key('delete_listing_1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('confirm_delete')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Casio calculator'), findsOneWidget);
+    expect(find.text(reason), findsOneWidget);
   });
 }

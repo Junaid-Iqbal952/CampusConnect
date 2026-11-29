@@ -4,9 +4,9 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from cloudinary_utils import upload_listing_photo
+from cloudinary_utils import delete_listing_photo, upload_listing_photo
 from database import get_db
-from models import Listing, User
+from models import Listing, Rental, RentalRequest, User
 from session import get_current_user
 
 router = APIRouter(tags=["listings"])
@@ -35,6 +35,9 @@ MSG_UPLOAD_FAILED = "Could not upload the photo. Please try again"
 MSG_NOT_FOUND = "Listing not found"
 MSG_NOT_OWNER = "You can only edit your own listings"
 MSG_NOT_AVAILABLE = "This listing can no longer be edited because it is not available"
+MSG_NOT_OWNER_DELETE = "You can only delete your own listings"
+MSG_NOT_AVAILABLE_DELETE = "This listing can't be deleted because it is not available"
+MSG_HAS_RENTALS = "This listing has been rented before, so it can't be deleted"
 
 @router.get("/listings")
 def get_listings(
@@ -282,3 +285,46 @@ def update_listing(
     db.commit()
 
     return {"message": "Listing updated", "data": {"id": listing.listingid, "image_url": listing.photourl}}
+
+
+# ---------- Delete a listing (SCRUM-25) ----------
+
+@router.delete("/listings/{listing_id}")
+def delete_listing(
+    listing_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Delete one of MY listings, only while it is still available."""
+    # 1. Same checks as edit: it exists, it's mine, it's available.
+    listing = db.query(Listing).filter(Listing.listingid == listing_id).first()
+    if listing is None:
+        raise HTTPException(status_code=404, detail=MSG_NOT_FOUND)
+    if listing.userid != user.userid:
+        raise HTTPException(status_code=403, detail=MSG_NOT_OWNER_DELETE)
+    if (listing.status or "available") != "available":
+        raise HTTPException(status_code=409, detail=MSG_NOT_AVAILABLE_DELETE)
+
+    # 2. If it was rented before, its rentals (and their reviews) point at it.
+    #    Deleting it would wipe that history, so we say no.
+    was_rented = db.query(Rental).filter(Rental.listingid == listing_id).first()
+    if was_rented is not None:
+        raise HTTPException(status_code=409, detail=MSG_HAS_RENTALS)
+
+    # 3. Delete its rental requests first (they point at the listing), then the listing.
+    #    Both happen in one commit: either both go or neither does.
+    photo_url = listing.photourl
+    db.query(RentalRequest).filter(RentalRequest.listingid == listing_id).delete(
+        synchronize_session=False
+    )
+    db.delete(listing)
+    db.commit()
+
+    # 4. Delete the photo LAST. If Cloudinary fails, the listing is already gone,
+    #    which is what the user wanted, so we don't send an error.
+    try:
+        delete_listing_photo(photo_url)
+    except Exception:
+        pass
+
+    return {"message": "Listing deleted", "data": {"id": listing_id}}

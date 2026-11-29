@@ -82,6 +82,62 @@ class _MyDashboardScreenState extends State<MyDashboardScreen> {
     }
   }
 
+  /// Asks "are you sure?". If yes, deletes on the server, then removes the card.
+  Future<void> _confirmDelete(Listing item) async {
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete listing?'),
+        content: Text(
+          '"${item.name}" will be removed for good. '
+          'Any rental requests on it will be removed too.',
+        ),
+        actions: [
+          TextButton(
+            key: const Key('cancel_delete'),
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            key: const Key('confirm_delete'),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            style: TextButton.styleFrom(foregroundColor: Colors.red),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (sure != true || !mounted) return;
+
+    final prefs = await SharedPreferences.getInstance();
+    final token = prefs.getString('auth_token');
+    if (token == null) {
+      if (!mounted) return;
+      await clearSessionAndGoToWelcome(context,
+          message: 'Session expired. Please log in again');
+      return;
+    }
+
+    try {
+      await _api.deleteListing(token: token, listingId: item.id);
+      if (!mounted) return;
+      setState(() => _myListings.removeWhere((l) => l.id == item.id));
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Listing deleted')),
+      );
+    } on SessionExpiredException catch (e) {
+      // must come BEFORE AuthException (it is a child of it)
+      if (!mounted) return;
+      await clearSessionAndGoToWelcome(context, message: e.message);
+    } on AuthException catch (e) {
+      // e.g. "This listing has been rented before, so it can't be deleted"
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message)),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -233,14 +289,23 @@ class _MyDashboardScreenState extends State<MyDashboardScreen> {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   _statusChip(item.status),
-                  // Only available listings can be edited (the backend says 409 otherwise).
-                  if (item.status == 'available')
+                  // Only available listings can be edited or deleted
+                  // (the backend says 409 otherwise).
+                  if (item.status == 'available') ...[
                     TextButton.icon(
                       key: Key('edit_listing_${item.id}'),
                       onPressed: () => _openEdit(item),
                       icon: const Icon(Icons.edit, size: 18),
                       label: const Text('Edit'),
                     ),
+                    TextButton.icon(
+                      key: Key('delete_listing_${item.id}'),
+                      onPressed: () => _confirmDelete(item),
+                      style: TextButton.styleFrom(foregroundColor: Colors.red),
+                      icon: const Icon(Icons.delete_outline, size: 18),
+                      label: const Text('Delete'),
+                    ),
+                  ],
                 ],
               ),
             ],
