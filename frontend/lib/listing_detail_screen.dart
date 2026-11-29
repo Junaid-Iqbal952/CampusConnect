@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'styles.dart';
 import 'listing_model.dart';
 import 'request_rent_button.dart';
+import 'profile_screen.dart';
 
 class ListingDetailScreen extends StatelessWidget {
   final Listing listing;
@@ -28,7 +29,7 @@ class ListingDetailScreen extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             // 1. IMAGE
-                        Container(
+            Container(
               width: double.infinity,
               height: 250,
               color: Colors.grey[300],
@@ -44,8 +45,11 @@ class ListingDetailScreen extends StatelessWidget {
                         return const Center(child: CircularProgressIndicator());
                       },
                       errorBuilder: (context, error, stack) => const Center(
-                        child: Icon(Icons.broken_image,
-                            size: 100, color: Colors.grey),
+                        child: Icon(
+                          Icons.broken_image,
+                          size: 100,
+                          color: Colors.grey,
+                        ),
                       ),
                     ),
             ),
@@ -124,11 +128,51 @@ class ListingDetailScreen extends StatelessWidget {
                           "${listing.campus} Campus",
                           isLast: false,
                         ),
-                        _buildTableRow(
-                          "Posted by",
-                          listing.ownerUsername,
-                          isLast: false,
+
+                        // --- CLICKABLE USERNAME ROW STARTS HERE ---
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 12,
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                "Posted by",
+                                style: TextStyle(
+                                  color: Colors.grey[600],
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                              GestureDetector(
+                                onTap: () {
+                                  Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (context) => ProfileScreen(
+                                        username: listing.ownerUsername,
+                                      ),
+                                    ),
+                                  );
+                                },
+                                child: Text(
+                                  listing.ownerUsername,
+                                  style: const TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w600,
+                                    color: AppStyles.primaryColor, // Blue color
+                                    decoration:
+                                        TextDecoration.underline, // Underline
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
+                        // --- CLICKABLE USERNAME ROW ENDS HERE ---
+
                         _buildTableRow(
                           "Posted date",
                           listing.postedAt.substring(0, 10),
@@ -149,7 +193,10 @@ class ListingDetailScreen extends StatelessWidget {
                   const SizedBox(height: 15),
 
                   // 6. CONDITION BOX
-                  _buildSectionBox(title: "Condition", content: listing.condition),
+                  _buildSectionBox(
+                    title: "Condition",
+                    content: listing.condition,
+                  ),
 
                   const SizedBox(height: 30),
 
