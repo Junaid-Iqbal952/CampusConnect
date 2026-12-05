@@ -6,7 +6,7 @@ The table was made in the Supabase dashboard, so we only describe the columns
 we need. Columns we don't list (joineddate, aggregaterating, activedevice...)
 are simply left alone and Postgres fills in their defaults / NULL.
 """
-from sqlalchemy import Boolean, Column, DateTime, Integer, Numeric, String, func
+from sqlalchemy import Boolean, Column, DateTime, Integer, Numeric, String, false, func
 from sqlalchemy.orm import declarative_base
 
 Base = declarative_base()
@@ -66,3 +66,34 @@ class Rental(Base):
 
     rentalid = Column(Integer, primary_key=True, autoincrement=True)
     listingid = Column(Integer, nullable=False)
+
+
+
+# Chat (SCRUM-29)
+
+class ChatThread(Base):
+    __tablename__ = "chat_threads"
+
+    threadid = Column(Integer, primary_key=True, autoincrement=True)
+    listingid = Column(Integer, nullable=True)
+    isclosed = Column(Boolean, server_default=false())
+    createdat = Column(DateTime, server_default=func.now())
+
+
+class ThreadParticipant(Base):
+    __tablename__ = "thread_participants"
+
+    threadid = Column(Integer, primary_key=True)
+    userid = Column(Integer, primary_key=True)
+
+
+class Message(Base):
+    __tablename__ = "messages"
+
+    messageid = Column(Integer, primary_key=True, autoincrement=True)
+    threadid = Column(Integer)
+    senderid = Column(Integer)
+    text = Column(String)
+    imageurl = Column(String, nullable=True)
+    sentat = Column(DateTime, server_default=func.now())
+    isread = Column(Boolean, server_default=false())
