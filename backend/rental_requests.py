@@ -5,11 +5,20 @@ SCRUM-37  POST /listings/{listing_id}/request        borrower sends a request ("
           GET  /listings/{listing_id}/request-status  for the detail page button
 SCRUM-39  POST /requests/{request_id}/approve         owner approves one request,
                                                       the other pending ones are declined
+SCRUM-49  (same endpoint) body {"end_time": ...}      owner sets when the rental ends;
+                                                      a rental starts now and the listing
+                                                      becomes Active (leaves the feed)
 
-Uses the existing Supabase table:
+Uses the existing Supabase tables:
     rental_requests(requestid, listingid, borrowerid, status, requestedat)
+    rentals(rentalid, requestid, listingid, borrowerid, lenderid, starttime, endtime, status)
+
+Times are stored in UTC (timestamp without time zone).
 """
+from datetime import datetime, timedelta, timezone
+
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -26,6 +35,8 @@ REQUEST_PENDING = "pending"
 REQUEST_APPROVED = "approved"
 REQUEST_DECLINED = "declined"
 LISTING_AVAILABLE = "available"
+LISTING_ACTIVE = "active"    # SCRUM-49: rented out, hidden from the feed
+RENTAL_ACTIVE = "active"     # rentalstatus = active / overdue / complete
 
 MSG_LISTING_NOT_FOUND = "Listing not found"
 MSG_OWN_LISTING = "You can't request your own listing"
@@ -37,6 +48,8 @@ MSG_NOT_YOUR_LISTING = "Only the item's owner can approve requests"
 MSG_NOT_PENDING = "This request is no longer pending"
 MSG_ALREADY_APPROVED = "You already approved a request for this item"
 MSG_APPROVED = "Request approved"
+MSG_END_IN_PAST = "The end date and time must be in the future"
+MSG_END_TOO_LATE = "The end date is longer than this item's maximum rental duration ({days} days)"
 
 
 def _get_listing_or_404(db: Session, listing_id: int) -> Listing:
@@ -105,16 +118,31 @@ def request_status(
     }
 
 
-# ---------- SCRUM-39: owner approves one request ----------
+# ---------- SCRUM-39 + SCRUM-49: owner approves one request ----------
+
+class ApproveRequest(BaseModel):
+    end_time: datetime  # when the rental ends, e.g. "2026-12-03T17:00:00Z"
+
+
+def _utc_naive(value: datetime) -> datetime:
+    """Store everything as UTC without a time zone (what the DB columns hold).
+    A time with no zone is taken to be UTC already."""
+    if value.tzinfo is not None:
+        value = value.astimezone(timezone.utc).replace(tzinfo=None)
+    return value
+
 
 @router.post("/requests/{request_id}/approve")
 def approve_request(
     request_id: int,
+    body: ApproveRequest,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """FR-3.4: approve one request; every other pending request for the same
-    item is declined automatically, so the owner doesn't have to do it by hand."""
+    item is declined automatically, so the owner doesn't have to do it by hand.
+    SCRUM-49: the rental starts now and ends at body.end_time; the listing
+    becomes Active so it leaves the public listings page."""
     row = db.execute(
         text("SELECT listingid, status FROM rental_requests WHERE requestid = :id"),
         {"id": request_id},
@@ -141,7 +169,21 @@ def approve_request(
     if already_approved is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=MSG_ALREADY_APPROVED)
 
-    # Both updates are committed together: either both happen or neither does.
+    # SCRUM-49: the end must be in the future and within the listing's max duration (days).
+    start_time = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+    end_time = _utc_naive(body.end_time).replace(microsecond=0)
+    max_days = listing.maxduration or 1
+    if end_time <= start_time:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=MSG_END_IN_PAST)
+    if end_time > start_time + timedelta(days=max_days):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=MSG_END_TOO_LATE.format(days=max_days)
+        )
+    borrower_id = db.execute(
+        text("SELECT borrowerid FROM rental_requests WHERE requestid = :id"), {"id": request_id}
+    ).scalar()
+
+    # All four changes are committed together: either all happen or none do.
     db.execute(
         text(f"UPDATE rental_requests SET status = '{REQUEST_APPROVED}' WHERE requestid = :id"),
         {"id": request_id},
@@ -154,12 +196,30 @@ def approve_request(
         """),
         {"listing": listing_id, "id": request_id},
     ).rowcount
+    rental_id = db.execute(
+        text(f"""
+            INSERT INTO rentals (requestid, listingid, borrowerid, lenderid,
+                                 starttime, endtime, status)
+            VALUES (:request, :listing, :borrower, :lender, :start, :end, '{RENTAL_ACTIVE}')
+            RETURNING rentalid
+        """),
+        {
+            "request": request_id, "listing": listing_id, "borrower": borrower_id,
+            "lender": user.userid, "start": start_time, "end": end_time,
+        },
+    ).scalar()
+    db.execute(
+        text(f"UPDATE listings SET status = '{LISTING_ACTIVE}' WHERE listingid = :listing"),
+        {"listing": listing_id},
+    )
     db.commit()
 
-    # TODO (SCRUM-49): ask for the end date/time, create the rental and mark the listing Active.
     return {
         "request_id": request_id,
         "status": REQUEST_APPROVED,
         "declined_count": declined,
+        "rental_id": rental_id,
+        "start_time": start_time.isoformat() + "Z",
+        "end_time": end_time.isoformat() + "Z",
         "message": MSG_APPROVED,
     }

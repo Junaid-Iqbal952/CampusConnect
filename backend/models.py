@@ -56,16 +56,22 @@ class RentalRequest(Base):
     requestedat = Column(DateTime, server_default=func.now())
 
 
-# ---------- Rentals (used by "delete listing", SCRUM-25) ----------
-# The table already exists in Supabase. Only the columns delete needs are listed.
-# Whoever builds the rentals feature: add your other columns HERE instead of
-# making a second class for the same table.
+# ---------- Rentals (delete listing SCRUM-25, mark Active SCRUM-49) ----------
+# The table already exists in Supabase. A rental is created when the owner
+# approves a request (rental_requests.py). status is the rentalstatus enum:
+# active / overdue / complete. Times are UTC.
 
 class Rental(Base):
     __tablename__ = "rentals"
 
     rentalid = Column(Integer, primary_key=True, autoincrement=True)
     listingid = Column(Integer, nullable=False)
+    requestid = Column(Integer)
+    borrowerid = Column(Integer)
+    lenderid = Column(Integer)
+    starttime = Column(DateTime)
+    endtime = Column(DateTime)
+    status = Column(String)
 
 
 

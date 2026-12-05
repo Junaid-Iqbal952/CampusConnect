@@ -112,16 +112,30 @@ def test_request_status_for_owner(client, db_session):
 
 # ---------------- SCRUM-39: owner approves one request ----------------
 
+from datetime import datetime, timedelta, timezone  # noqa: E402
+
 from sqlalchemy import text  # noqa: E402
 
 from rental_requests import (  # noqa: E402
-    MSG_ALREADY_APPROVED,
     MSG_NOT_PENDING,
     MSG_NOT_YOUR_LISTING,
     MSG_REQUEST_NOT_FOUND,
 )
 
 BORROWER_2 = {**VALID_USER, "name": "Bilal Raza", "erp": "34567", "email": "bilal@khi.iba.edu.pk"}
+
+
+def in_hours(hours):
+    """An end time `hours` from now, as the app sends it (UTC, ISO text)."""
+    return (datetime.now(timezone.utc) + timedelta(hours=hours)).isoformat()
+
+
+def approve(client, token, request_id, end_time=None):
+    return client.post(
+        f"/requests/{request_id}/approve",
+        json={"end_time": end_time or in_hours(24)},
+        headers=auth(token) if token else {},
+    )
 
 
 def send(client, token, listing):
@@ -148,7 +162,7 @@ def two_requests(client, db):
 def test_owner_approves_one_and_others_are_declined(client, db_session):
     owner, _, _, _, first, second = two_requests(client, db_session)
 
-    res = client.post(f"/requests/{first}/approve", headers=auth(owner))
+    res = approve(client, owner, first)
     assert res.status_code == 200
     assert res.json()["status"] == "approved"
     assert res.json()["declined_count"] == 1
@@ -163,13 +177,13 @@ def test_requests_for_other_listings_are_not_touched(client, db_session):
     other_listing = add_listing(db_session, owner_id, title="Umbrella")
     other_request = send(client, borrower, other_listing)
 
-    client.post(f"/requests/{first}/approve", headers=auth(owner))
+    approve(client, owner, first)
     assert status_of(db_session, other_request) == "pending"
 
 
 def test_only_the_owner_can_approve(client, db_session):
     _, borrower, _, _, first, _ = two_requests(client, db_session)
-    res = client.post(f"/requests/{first}/approve", headers=auth(borrower))
+    res = approve(client, borrower, first)
     assert res.status_code == 403
     assert res.json()["detail"] == MSG_NOT_YOUR_LISTING
     assert status_of(db_session, first) == "pending"
@@ -177,38 +191,135 @@ def test_only_the_owner_can_approve(client, db_session):
 
 def test_cannot_approve_twice_or_approve_a_declined_request(client, db_session):
     owner, _, _, _, first, second = two_requests(client, db_session)
-    client.post(f"/requests/{first}/approve", headers=auth(owner))
+    approve(client, owner, first)
 
-    again = client.post(f"/requests/{first}/approve", headers=auth(owner))
+    again = approve(client, owner, first)
     assert again.status_code == 409
     assert again.json()["detail"] == MSG_NOT_PENDING
 
-    declined = client.post(f"/requests/{second}/approve", headers=auth(owner))
+    declined = approve(client, owner, second)
     assert declined.status_code == 409
     assert declined.json()["detail"] == MSG_NOT_PENDING
 
 
-def test_cannot_approve_a_second_borrower_after_one_is_approved(client, db_session):
-    # A new request arrives after approval (listing is still "available" until
-    # SCRUM-49 marks it Active); the owner must not approve two people.
+def test_after_approval_no_one_else_can_request(client, db_session):
+    # SCRUM-49: the listing is Active now, so a late borrower is turned away.
     owner, _, _, listing, first, _ = two_requests(client, db_session)
-    client.post(f"/requests/{first}/approve", headers=auth(owner))
+    approve(client, owner, first)
     late_borrower = {**VALID_USER, "name": "Late", "erp": "45678", "email": "late@khi.iba.edu.pk"}
     late_token, _ = signup_and_login(client, late_borrower)
-    late = send(client, late_token, listing)
 
-    res = client.post(f"/requests/{late}/approve", headers=auth(owner))
+    res = client.post(f"/listings/{listing}/request", headers=auth(late_token))
     assert res.status_code == 409
-    assert res.json()["detail"] == MSG_ALREADY_APPROVED
+    assert res.json()["detail"] == MSG_NOT_AVAILABLE
 
 
 def test_approve_missing_request_is_404(client, db_session):
     owner, _, _ = setup(client, db_session)
-    res = client.post("/requests/9999/approve", headers=auth(owner))
+    res = approve(client, owner, 9999)
     assert res.status_code == 404
     assert res.json()["detail"] == MSG_REQUEST_NOT_FOUND
 
 
 def test_must_be_logged_in_to_approve(client, db_session):
     _, _, _, _, first, _ = two_requests(client, db_session)
-    assert client.post(f"/requests/{first}/approve").status_code == 401
+    assert approve(client, None, first).status_code == 401
+
+
+# ---------------- SCRUM-49: mark Active with an end date ----------------
+
+from rental_requests import MSG_END_IN_PAST, MSG_END_TOO_LATE  # noqa: E402
+
+
+def rental_rows(db):
+    db.expire_all()
+    return db.execute(
+        text("SELECT requestid, listingid, borrowerid, lenderid, starttime, endtime, status FROM rentals")
+    ).fetchall()
+
+
+def listing_status(db, listing_id):
+    db.expire_all()
+    return db.execute(
+        text("SELECT status FROM listings WHERE listingid = :id"), {"id": listing_id}
+    ).scalar()
+
+
+def as_datetime(value):
+    return value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
+
+
+def test_approval_creates_an_active_rental_with_the_end_time(client, db_session):
+    owner, borrower, _, listing, first, _ = two_requests(client, db_session)
+    owner_id = client.get("/auth/me", headers=auth(owner)).json()["userid"]
+    borrower_id = client.get("/auth/me", headers=auth(borrower)).json()["userid"]
+
+    res = approve(client, owner, first, in_hours(48))
+    assert res.status_code == 200
+    body = res.json()
+    assert body["rental_id"]
+    assert body["end_time"].endswith("Z")
+
+    rows = rental_rows(db_session)
+    assert len(rows) == 1
+    request_id, listing_id, b_id, l_id, start, end, status = rows[0]
+    assert (request_id, listing_id, b_id, l_id, status) == (first, listing, borrower_id, owner_id, "active")
+    hours = (as_datetime(end) - as_datetime(start)).total_seconds() / 3600
+    assert 47.9 < hours < 48.1
+
+
+def test_listing_becomes_active_and_leaves_the_feed(client, db_session):
+    owner, borrower, _, listing, first, _ = two_requests(client, db_session)
+    assert any(item["id"] == listing for item in client.get("/listings").json()["data"]["items"])
+
+    approve(client, owner, first)
+
+    assert listing_status(db_session, listing) == "active"
+    assert not any(item["id"] == listing for item in client.get("/listings").json()["data"]["items"])
+    status = client.get(f"/listings/{listing}/request-status", headers=auth(borrower)).json()
+    assert status["listing_available"] is False
+
+
+def test_end_time_in_the_past_is_rejected_and_nothing_changes(client, db_session):
+    owner, _, _, listing, first, second = two_requests(client, db_session)
+    res = approve(client, owner, first, in_hours(-1))
+    assert res.status_code == 400
+    assert res.json()["detail"] == MSG_END_IN_PAST
+
+    assert status_of(db_session, first) == "pending"
+    assert status_of(db_session, second) == "pending"
+    assert rental_rows(db_session) == []
+    assert listing_status(db_session, listing) == "available"
+
+
+def test_end_time_beyond_max_duration_is_rejected(client, db_session):
+    # add_listing() uses maxduration = 3 days
+    owner, _, _, _, first, _ = two_requests(client, db_session)
+    res = approve(client, owner, first, in_hours(3 * 24 + 2))
+    assert res.status_code == 400
+    assert res.json()["detail"] == MSG_END_TOO_LATE.format(days=3)
+    assert rental_rows(db_session) == []
+
+
+def test_exactly_max_duration_is_allowed(client, db_session):
+    owner, _, _, _, first, _ = two_requests(client, db_session)
+    assert approve(client, owner, first, in_hours(3 * 24 - 0.05)).status_code == 200
+
+
+def test_local_time_zone_is_converted_to_utc(client, db_session):
+    # The app may send Pakistan time (+05:00); it must be stored as UTC.
+    owner, _, _, _, first, _ = two_requests(client, db_session)
+    karachi = timezone(timedelta(hours=5))
+    end_local = (datetime.now(karachi) + timedelta(hours=10)).replace(microsecond=0)
+
+    approve(client, owner, first, end_local.isoformat())
+
+    stored_end = as_datetime(rental_rows(db_session)[0][5])
+    expected_utc = end_local.astimezone(timezone.utc).replace(tzinfo=None)
+    assert abs((stored_end - expected_utc).total_seconds()) < 2
+
+
+def test_end_time_is_required(client, db_session):
+    owner, _, _, _, first, _ = two_requests(client, db_session)
+    res = client.post(f"/requests/{first}/approve", json={}, headers=auth(owner))
+    assert res.status_code == 422

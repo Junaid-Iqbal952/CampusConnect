@@ -18,7 +18,7 @@ class RequestStatus {
   });
 }
 
-/// Talks to backend/rental_requests.py (SCRUM-37).
+/// Talks to backend/rental_requests.py (SCRUM-37, 39, 49).
 class RentalRequestApi {
   final http.Client _client;
   RentalRequestApi({http.Client? client}) : _client = client ?? http.Client();
@@ -47,6 +47,34 @@ class RentalRequestApi {
       alreadyRequested: j['already_requested'] == true,
       listingAvailable: j['listing_available'] != false,
     );
+  }
+
+  /// SCRUM-39 + SCRUM-49: owner approves one request and sets when the rental
+  /// ends. The backend declines the other pending requests, starts the rental
+  /// now and marks the listing Active. Returns the message to show.
+  Future<String> approveRequest({
+    required String token,
+    required int requestId,
+    required DateTime endTime,
+  }) async {
+    final res = await _call(() => _client.post(
+          Uri.parse('$apiBaseUrl/requests/$requestId/approve'),
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Content-Type': 'application/json',
+          },
+          // Sent in UTC ("...Z"); the backend stores UTC.
+          body: jsonEncode({'end_time': endTime.toUtc().toIso8601String()}),
+        ));
+    if (res.statusCode == 200) {
+      final j = _decode(res.body);
+      final declined = j['declined_count'] is int ? j['declined_count'] as int : 0;
+      final base = j['message']?.toString() ?? 'Request approved';
+      return declined > 0
+          ? '$base. $declined other request${declined == 1 ? '' : 's'} declined.'
+          : '$base.';
+    }
+    throw _error(res);
   }
 
   // ---------- helpers ----------
