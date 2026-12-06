@@ -15,6 +15,12 @@ from database import get_db
 from models import ChatThread, Listing, Message, RentalRequest, ThreadParticipant, User
 from session import get_current_user
 
+import cloudinary
+import cloudinary.uploader
+from fastapi import UploadFile, File
+import os
+import time
+
 # HTTPBearer adds the "Authorize" button in /docs. The real login check is
 # still done by get_current_user.
 router = APIRouter(tags=["chats"], dependencies=[Depends(HTTPBearer(auto_error=False))])
@@ -27,6 +33,7 @@ MSG_EMPTY = "Please type a message"
 MSG_TOO_LONG = f"Message can be at most {MAX_MESSAGE_LENGTH} characters"
 MSG_CLOSED = "This chat is closed"
 
+typing_status = {}
 
 class NewMessage(BaseModel):
     text: str
@@ -155,3 +162,58 @@ def create_chat_for_request(db: Session, request_id: int) -> int:
     ])
     db.flush()
     return thread.threadid
+
+@router.post("/chats/{thread_id}/upload-image")
+def upload_chat_image(
+    thread_id: int,
+    file: UploadFile = File(...),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    # 1. Verify user is in the chat
+    thread = _get_my_thread(db, thread_id, user.userid)
+    if thread.isclosed:
+        raise HTTPException(status_code=409, detail=MSG_CLOSED)
+        
+    # 2. Configure Cloudinary (it automatically reads CLOUDINARY_URL from .env)
+    cloudinary.config(secure=True)
+    
+    try:
+        # 3. Upload the file to Cloudinary
+        upload_result = cloudinary.uploader.upload(file.file, folder="campusconnect_chat")
+        image_url = upload_result.get("secure_url")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Image upload failed: {str(e)}")
+
+    # 4. Save the message in the database
+    message = Message(threadid=thread_id, senderid=user.userid, text=None, imageurl=image_url)
+    db.add(message)
+    db.commit()
+    db.refresh(message)
+    
+    # 5. Return the saved message
+    return {"data": _message_to_dict(message, user.userid)}
+
+@router.post("/chats/{thread_id}/typing")
+def set_typing(
+    thread_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _get_my_thread(db, thread_id, user.userid)
+    typing_status[thread_id] = {"user_id": user.userid, "time": time.time()}
+    return {"message": "OK"}
+
+@router.get("/chats/{thread_id}/typing")
+def get_typing(
+    thread_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _get_my_thread(db, thread_id, user.userid)
+    status = typing_status.get(thread_id)
+    if status and status["user_id"] != user.userid:
+        # If the other person typed in the last 3 seconds, they are typing
+        if time.time() - status["time"] < 3:
+            return {"is_typing": True}
+    return {"is_typing": False}

@@ -23,14 +23,21 @@ class ChatMessage {
   final int id;
   final bool isMine;
   final String text;
+  final String? imageUrl;
 
-  ChatMessage({required this.id, required this.isMine, required this.text});
+  ChatMessage({
+    required this.id,
+    required this.isMine,
+    required this.text,
+    this.imageUrl,
+  });
 
   factory ChatMessage.fromJson(Map<String, dynamic> json) => ChatMessage(
-        id: json['message_id'] as int,
-        isMine: json['is_mine'] == true,
-        text: json['text']?.toString() ?? '',
-      );
+    id: json['message_id'] as int,
+    isMine: json['is_mine'] == true,
+    text: json['text']?.toString() ?? '',
+    imageUrl: json['image_url'],
+  );
 }
 
 /// Talks to backend/chats.py (SCRUM-29).
@@ -39,11 +46,16 @@ class ChatApi {
   ChatApi({http.Client? client}) : _client = client ?? http.Client();
 
   /// GET /chats/{threadId}
-  Future<ChatHeader> getHeader({required String token, required int threadId}) async {
-    final res = await _call(() => _client.get(
-          Uri.parse('$apiBaseUrl/chats/$threadId'),
-          headers: {'Authorization': 'Bearer $token'},
-        ));
+  Future<ChatHeader> getHeader({
+    required String token,
+    required int threadId,
+  }) async {
+    final res = await _call(
+      () => _client.get(
+        Uri.parse('$apiBaseUrl/chats/$threadId'),
+        headers: {'Authorization': 'Bearer $token'},
+      ),
+    );
     if (res.statusCode != 200) throw _error(res);
     final json = jsonDecode(res.body);
     return ChatHeader(
@@ -59,10 +71,12 @@ class ChatApi {
     required int threadId,
     int after = 0,
   }) async {
-    final res = await _call(() => _client.get(
-          Uri.parse('$apiBaseUrl/chats/$threadId/messages?after=$after'),
-          headers: {'Authorization': 'Bearer $token'},
-        ));
+    final res = await _call(
+      () => _client.get(
+        Uri.parse('$apiBaseUrl/chats/$threadId/messages?after=$after'),
+        headers: {'Authorization': 'Bearer $token'},
+      ),
+    );
     if (res.statusCode != 200) throw _error(res);
     final items = jsonDecode(res.body)['data']['items'] as List;
     return items.map((json) => ChatMessage.fromJson(json)).toList();
@@ -74,14 +88,16 @@ class ChatApi {
     required int threadId,
     required String text,
   }) async {
-    final res = await _call(() => _client.post(
-          Uri.parse('$apiBaseUrl/chats/$threadId/messages'),
-          headers: {
-            'Authorization': 'Bearer $token',
-            'Content-Type': 'application/json',
-          },
-          body: jsonEncode({'text': text}),
-        ));
+    final res = await _call(
+      () => _client.post(
+        Uri.parse('$apiBaseUrl/chats/$threadId/messages'),
+        headers: {
+          'Authorization': 'Bearer $token',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({'text': text}),
+      ),
+    );
     if (res.statusCode != 201) throw _error(res);
   }
 
@@ -103,5 +119,52 @@ class ChatApi {
     } catch (_) {}
     if (res.statusCode == 401) return SessionExpiredException(message);
     return AuthException(message);
+  }
+
+  Future<void> uploadImage({
+    required String token,
+    required int threadId,
+    required List<int> fileBytes, // <-- Changed from String filePath
+    required String fileName,
+  }) async {
+    final uri = Uri.parse('$apiBaseUrl/chats/$threadId/upload-image');
+    final request = http.MultipartRequest('POST', uri);
+    request.headers['Authorization'] = 'Bearer $token';
+
+    // Use fromBytes instead of fromPath for Web compatibility
+    request.files.add(
+      http.MultipartFile.fromBytes('file', fileBytes, filename: fileName),
+    );
+
+    final streamedResponse = await request.send();
+    final res = await http.Response.fromStream(streamedResponse);
+
+    if (res.statusCode != 200) throw _error(res);
+  }
+
+  Future<void> sendTypingStatus({
+    required String token,
+    required int threadId,
+  }) async {
+    await _client
+        .post(
+          Uri.parse('$apiBaseUrl/chats/$threadId/typing'),
+          headers: {'Authorization': 'Bearer $token'},
+        )
+        .timeout(const Duration(seconds: 5));
+  }
+
+  Future<bool> checkTypingStatus({
+    required String token,
+    required int threadId,
+  }) async {
+    final res = await _client
+        .get(
+          Uri.parse('$apiBaseUrl/chats/$threadId/typing'),
+          headers: {'Authorization': 'Bearer $token'},
+        )
+        .timeout(const Duration(seconds: 5));
+    if (res.statusCode != 200) return false;
+    return jsonDecode(res.body)['is_typing'] == true;
   }
 }

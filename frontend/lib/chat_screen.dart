@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:image_picker/image_picker.dart';
 
 import 'api_service.dart';
 import 'auth_session.dart';
@@ -22,27 +23,35 @@ class ChatScreen extends StatefulWidget {
 class _ChatScreenState extends State<ChatScreen> {
   late final ChatApi _api = widget.api ?? ChatApi();
   final TextEditingController _textController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
 
   ChatHeader? _header;
   final List<ChatMessage> _messages = [];
   bool _isLoading = true;
   bool _isFetching = false;
   bool _isSending = false;
+  bool _isTyping = false; // <-- ADDED for Typing Dots
   String? _errorMessage;
   Timer? _timer;
+  Timer? _typingTimer; // <-- ADDED for Typing Dots
 
   @override
   void initState() {
     super.initState();
     _refresh();
-    // Check for new messages every 3 seconds.
-    _timer = Timer.periodic(const Duration(seconds: 3), (_) => _refresh());
+    // Check for new messages and typing status every 3 seconds.
+    _timer = Timer.periodic(const Duration(seconds: 3), (_) {
+      _refresh();
+      _checkTyping(); // <-- ADDED
+    });
   }
 
   @override
   void dispose() {
     _timer?.cancel();
+    _typingTimer?.cancel(); // <-- ADDED
     _textController.dispose();
+    _scrollController.dispose();
     super.dispose();
   }
 
@@ -53,11 +62,12 @@ class _ChatScreenState extends State<ChatScreen> {
 
   /// Loads the top bar (first time only) and any new messages.
   Future<void> _refresh() async {
-    if (_isFetching) return; // don't load the same messages twice
+    if (_isFetching) return;
     _isFetching = true;
     try {
       final token = await _token();
-      final header = _header ??
+      final header =
+          _header ??
           await _api.getHeader(token: token, threadId: widget.threadId);
       final newMessages = await _api.getMessages(
         token: token,
@@ -68,6 +78,9 @@ class _ChatScreenState extends State<ChatScreen> {
       setState(() {
         _header = header;
         _messages.addAll(newMessages);
+        if (newMessages.isNotEmpty) {
+          _scrollToBottom();
+        }
         _isLoading = false;
         _errorMessage = null;
       });
@@ -86,6 +99,45 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scrollController.hasClients) {
+        _scrollController.animateTo(
+          0.0,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
+
+  // --- TYPING DOTS LOGIC ---
+  Future<void> _checkTyping() async {
+    try {
+      final token = await _token();
+      final isTyping = await _api.checkTypingStatus(
+        token: token,
+        threadId: widget.threadId,
+      );
+      if (mounted && isTyping != _isTyping) {
+        setState(() => _isTyping = isTyping);
+      }
+    } catch (_) {}
+  }
+
+  void _onTextChanged(String text) {
+    if (text.isNotEmpty) {
+      _typingTimer?.cancel();
+      _typingTimer = Timer(const Duration(seconds: 1), () async {
+        try {
+          final token = await _token();
+          await _api.sendTypingStatus(token: token, threadId: widget.threadId);
+        } catch (_) {}
+      });
+    }
+  }
+  // ---------------------------
+
   Future<void> _send() async {
     final text = _textController.text.trim();
     if (text.isEmpty || _isSending) return;
@@ -98,7 +150,7 @@ class _ChatScreenState extends State<ChatScreen> {
       );
       if (!mounted) return;
       _textController.clear();
-      await _refresh(); // show the message we just sent
+      await _refresh();
     } on SessionExpiredException catch (e) {
       if (!mounted) return;
       await clearSessionAndGoToWelcome(context, message: e.message);
@@ -132,9 +184,30 @@ class _ChatScreenState extends State<ChatScreen> {
           if (_errorMessage != null)
             Padding(
               padding: const EdgeInsets.all(8),
-              child: Text(_errorMessage!, style: const TextStyle(color: Colors.red)),
+              child: Text(
+                _errorMessage!,
+                style: const TextStyle(color: Colors.red),
+              ),
             ),
           Expanded(child: _messageList()),
+
+          // --- TYPING INDICATOR UI ---
+          if (_isTyping)
+            const Padding(
+              padding: EdgeInsets.only(left: 16, bottom: 8),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  "typing...",
+                  style: TextStyle(
+                    fontStyle: FontStyle.italic,
+                    color: Colors.grey,
+                  ),
+                ),
+              ),
+            ),
+          // ---------------------------
+
           _bottomRow(),
         ],
       ),
@@ -145,38 +218,67 @@ class _ChatScreenState extends State<ChatScreen> {
     if (_isLoading) return const Center(child: CircularProgressIndicator());
     if (_messages.isEmpty) return const Center(child: Text('No messages yet'));
     return ListView.builder(
-      reverse: true, // start at the bottom, like WhatsApp
+      controller: _scrollController,
+      reverse: true,
       padding: const EdgeInsets.all(12),
       itemCount: _messages.length,
-      // reverse: true counts from the bottom, so index 0 is the newest message
       itemBuilder: (context, index) =>
           _bubble(_messages[_messages.length - 1 - index]),
     );
   }
 
-  /// My messages go on the right, the other person's on the left.
   Widget _bubble(ChatMessage message) {
+    final hasImage = message.imageUrl != null && message.imageUrl!.isNotEmpty;
+
     return Align(
       alignment: message.isMine ? Alignment.centerRight : Alignment.centerLeft,
       child: Container(
         constraints: BoxConstraints(
-          maxWidth: MediaQuery.of(context).size.width * 0.7,
+          maxWidth: MediaQuery.of(context).size.width * 0.65,
         ),
         margin: const EdgeInsets.symmetric(vertical: 4),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        padding: hasImage
+            ? const EdgeInsets.all(4)
+            : const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         decoration: BoxDecoration(
           color: message.isMine ? AppStyles.primaryColor : Colors.white,
           borderRadius: BorderRadius.circular(16),
         ),
-        child: Text(
-          message.text,
-          style: TextStyle(color: message.isMine ? Colors.white : Colors.black),
-        ),
+        child: hasImage
+            ? ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: Image.network(
+                  message.imageUrl!,
+                  height: 200,
+                  width: 200,
+                  fit: BoxFit.cover,
+                  loadingBuilder: (context, child, progress) {
+                    if (progress == null) return child;
+                    return Container(
+                      height: 200,
+                      width: 200,
+                      color: Colors.grey[200],
+                      child: const Center(child: CircularProgressIndicator()),
+                    );
+                  },
+                  errorBuilder: (context, error, stack) => Container(
+                    height: 200,
+                    width: 200,
+                    color: Colors.grey[300],
+                    child: const Icon(Icons.broken_image, color: Colors.grey),
+                  ),
+                ),
+              )
+            : Text(
+                message.text,
+                style: TextStyle(
+                  color: message.isMine ? Colors.white : Colors.black,
+                ),
+              ),
       ),
     );
   }
 
-  /// Plus icon, text box and send button.
   Widget _bottomRow() {
     if (_header?.isClosed == true) {
       return const SafeArea(
@@ -194,20 +296,21 @@ class _ChatScreenState extends State<ChatScreen> {
           children: [
             IconButton(
               icon: const Icon(Icons.add),
-              onPressed: () {}, // empty for now: image sharing comes later
+              onPressed: _isSending ? null : _pickAndUploadImage,
             ),
             Expanded(
               child: TextField(
                 key: const Key('chat_input'),
                 controller: _textController,
-                maxLength: 1000, // same limit as the backend
+                maxLength: 1000,
+                onChanged: _onTextChanged, // <-- CONNECTED TYPING DOTS
                 decoration: const InputDecoration(
                   hintText: 'Type a message',
-                  counterText: '', // hides the "0/1000" counter
+                  counterText: '',
                   border: OutlineInputBorder(),
                   isDense: true,
                 ),
-                onSubmitted: (_) => _send(), // Enter key also sends
+                onSubmitted: (_) => _send(),
               ),
             ),
             IconButton(
@@ -219,5 +322,31 @@ class _ChatScreenState extends State<ChatScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _pickAndUploadImage() async {
+    final ImagePicker picker = ImagePicker();
+    final XFile? image = await picker.pickImage(source: ImageSource.gallery);
+    if (image == null) return;
+
+    setState(() => _isSending = true);
+    try {
+      final bytes = await image.readAsBytes();
+
+      await _api.uploadImage(
+        token: await _token(),
+        threadId: widget.threadId,
+        fileBytes: bytes,
+        fileName: image.name,
+      );
+      await _refresh();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Upload failed: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => _isSending = false);
+    }
   }
 }

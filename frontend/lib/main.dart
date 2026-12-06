@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'splash_screen.dart';
+import 'chat_screen.dart';
 
 void main() {
   runApp(const MyApp());
@@ -21,7 +22,9 @@ class MyApp extends StatelessWidget {
         useMaterial3: true,
       ),
       // Splash checks the saved login: logged in -> Listings, otherwise -> Welcome.
-      home: const SplashScreen(),
+      home: const ChatScreen(
+        threadId: 1,
+      ), // TODO: remove this, just for testing
     );
   }
 }
