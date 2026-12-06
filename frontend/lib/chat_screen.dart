@@ -119,16 +119,19 @@ class _ChatScreenState extends State<ChatScreen> {
         token: token,
         threadId: widget.threadId,
       );
+      print("TYPING STATUS FROM SERVER: $isTyping");
       if (mounted && isTyping != _isTyping) {
         setState(() => _isTyping = isTyping);
       }
-    } catch (_) {}
+    } catch (e) {
+      print("TYPING ERROR: $e");
+    }
   }
 
   void _onTextChanged(String text) {
     if (text.isNotEmpty) {
       _typingTimer?.cancel();
-      _typingTimer = Timer(const Duration(seconds: 1), () async {
+      _typingTimer = Timer(const Duration(milliseconds: 100), () async {
         try {
           final token = await _token();
           await _api.sendTypingStatus(token: token, threadId: widget.threadId);
