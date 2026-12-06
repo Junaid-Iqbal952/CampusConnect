@@ -128,7 +128,7 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
-  void _onTextChanged(String text) {
+  /* void _onTextChanged(String text) {
     if (text.isNotEmpty) {
       _typingTimer?.cancel();
       _typingTimer = Timer(const Duration(milliseconds: 100), () async {
@@ -136,6 +136,15 @@ class _ChatScreenState extends State<ChatScreen> {
           final token = await _token();
           await _api.sendTypingStatus(token: token, threadId: widget.threadId);
         } catch (_) {}
+      });
+    }
+  } */
+
+  void _onTextChanged(String text) {
+    if (text.isNotEmpty) {
+      // Send immediately, no timer
+      _token().then((token) {
+        _api.sendTypingStatus(token: token, threadId: widget.threadId);
       });
     }
   }
@@ -248,27 +257,52 @@ class _ChatScreenState extends State<ChatScreen> {
           borderRadius: BorderRadius.circular(16),
         ),
         child: hasImage
-            ? ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: Image.network(
-                  message.imageUrl!,
-                  height: 200,
-                  width: 200,
-                  fit: BoxFit.cover,
-                  loadingBuilder: (context, child, progress) {
-                    if (progress == null) return child;
-                    return Container(
-                      height: 200,
-                      width: 200,
-                      color: Colors.grey[200],
-                      child: const Center(child: CircularProgressIndicator()),
-                    );
-                  },
-                  errorBuilder: (context, error, stack) => Container(
+            ? GestureDetector(
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) => Scaffold(
+                        backgroundColor: Colors.black,
+                        // Make the AppBar transparent so it blends with the black background
+                        appBar: AppBar(
+                          backgroundColor: Colors.transparent,
+                          elevation: 0,
+                          iconTheme: const IconThemeData(color: Colors.white),
+                        ),
+                        // Allow the image to extend behind the AppBar so it centers perfectly
+                        extendBodyBehindAppBar: true,
+                        body: Center(
+                          child: InteractiveViewer(
+                            child: Image.network(message.imageUrl!),
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: Image.network(
+                    message.imageUrl!,
                     height: 200,
                     width: 200,
-                    color: Colors.grey[300],
-                    child: const Icon(Icons.broken_image, color: Colors.grey),
+                    fit: BoxFit.cover,
+                    loadingBuilder: (context, child, progress) {
+                      if (progress == null) return child;
+                      return Container(
+                        height: 200,
+                        width: 200,
+                        color: Colors.grey[200],
+                        child: const Center(child: CircularProgressIndicator()),
+                      );
+                    },
+                    errorBuilder: (context, error, stack) => Container(
+                      height: 200,
+                      width: 200,
+                      color: Colors.grey[300],
+                      child: const Icon(Icons.broken_image, color: Colors.grey),
+                    ),
                   ),
                 ),
               )

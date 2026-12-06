@@ -202,6 +202,7 @@ def set_typing(
 ):
     _get_my_thread(db, thread_id, user.userid)
     typing_status[thread_id] = {"user_id": user.userid, "time": time.time()}
+    print(f"=== PING RECEIVED: User {user.userid} is typing in thread {thread_id} ===")
     return {"message": "OK"}
 
 @router.get("/chats/{thread_id}/typing")
