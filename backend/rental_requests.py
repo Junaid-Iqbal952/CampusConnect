@@ -3,6 +3,7 @@ Rental requests.
 
 SCRUM-37  POST /listings/{listing_id}/request        borrower sends a request ("I'm interested")
           GET  /listings/{listing_id}/request-status  for the detail page button
+SCRUM-38  GET  /requests/incoming                     owner's pending requests (dashboard)
 SCRUM-39  POST /requests/{request_id}/approve         owner approves one request,
                                                       the other pending ones are declined
 SCRUM-49  (same endpoint) body {"end_time": ...}      owner sets when the rental ends;
@@ -226,3 +227,50 @@ def approve_request(
         "message": MSG_APPROVED,
         "thread_id": thread_id,
     }
+
+
+# ---------- SCRUM-38: owner sees all pending requests ----------
+
+def _iso(value) -> str:
+    """Postgres gives a datetime, SQLite (tests) gives text. Return ISO text either way."""
+    if hasattr(value, "isoformat"):
+        return value.isoformat()
+    return str(value).replace(" ", "T")
+
+
+@router.get("/requests/incoming")
+def incoming_requests(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Pending requests for the logged-in owner's available listings.
+    Grouped by listing (so they can be compared), newest request first in each."""
+    rows = db.execute(
+        text(f"""
+            SELECT r.requestid, r.listingid, l.title, l.photourl, l.maxduration,
+                   u.name, u.erp, r.status, r.requestedat
+            FROM rental_requests r
+            JOIN listings l ON l.listingid = r.listingid
+            JOIN users u ON u.userid = r.borrowerid
+            WHERE l.userid = :owner
+              AND r.status = '{REQUEST_PENDING}'
+              AND COALESCE(l.status, '{LISTING_AVAILABLE}') = '{LISTING_AVAILABLE}'
+            ORDER BY l.title, r.listingid, r.requestedat DESC, r.requestid DESC
+        """),
+        {"owner": user.userid},
+    ).fetchall()
+
+    return [
+        {
+            "request_id": row[0],
+            "listing_id": row[1],
+            "listing_name": row[2],
+            "listing_photo": row[3] or "",
+            "max_duration": row[4] or 1,
+            "borrower_name": row[5],
+            "borrower_erp": row[6],
+            "status": row[7],
+            "requested_at": _iso(row[8]),
+        }
+        for row in rows
+    ]
