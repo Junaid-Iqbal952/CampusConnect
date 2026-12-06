@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 from database import get_db
 from models import Listing, User
 from session import get_current_user
+from chats import create_chat_for_request
 
 router = APIRouter(tags=["rental requests"])
 
@@ -212,6 +213,7 @@ def approve_request(
         text(f"UPDATE listings SET status = '{LISTING_ACTIVE}' WHERE listingid = :listing"),
         {"listing": listing_id},
     )
+    thread_id = create_chat_for_request(db, request_id)
     db.commit()
 
     return {
@@ -222,4 +224,5 @@ def approve_request(
         "start_time": start_time.isoformat() + "Z",
         "end_time": end_time.isoformat() + "Z",
         "message": MSG_APPROVED,
+        "thread_id": thread_id,
     }
