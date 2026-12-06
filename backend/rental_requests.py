@@ -98,6 +98,15 @@ def request_listing(
         """),
         {"listing": listing_id, "borrower": user.userid},
     ).scalar()
+
+     # Save an alert for the owner. It stays until they delete it.
+    db.execute(
+        text("""
+            INSERT INTO notifications (userid, requestid, createdat)
+            VALUES (:owner, :request, CURRENT_TIMESTAMP)
+        """),
+        {"owner": listing.userid, "request": request_id},
+    )
     db.commit()
 
     # TODO (Sprint 4, chat): FR-3.1 also opens a chat thread with an "interested" message.

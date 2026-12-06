@@ -1,9 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
-
+import 'notification_bell.dart';
 import 'dart:convert';
-
 import 'styles.dart';
 import 'app_drawer.dart';
 
@@ -107,6 +106,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         backgroundColor: AppStyles.primaryColor,
         foregroundColor: Colors.white,
         centerTitle: true,
+        actions: const [NotificationBell()],
       ),
       drawer: widget.username == null ? const AppDrawer() : null,
       body: isLoading

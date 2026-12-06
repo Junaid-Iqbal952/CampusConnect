@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-
+import 'notification_bell.dart';
 import 'api_service.dart';
 import 'auth_session.dart';
 import 'create_listing_screen.dart';
@@ -118,10 +118,11 @@ class _MyDashboardScreenState extends State<MyDashboardScreen> {
       return;
     }
 
-    try {
+   try {
       await _api.deleteListing(token: token, listingId: item.id);
       if (!mounted) return;
       setState(() => _myListings.removeWhere((l) => l.id == item.id));
+      refreshNotificationBells(); // <- add this line
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Listing deleted')),
       );
@@ -150,6 +151,7 @@ class _MyDashboardScreenState extends State<MyDashboardScreen> {
         ),
         backgroundColor: AppStyles.primaryColor,
         foregroundColor: Colors.white,
+        actions: const [NotificationBell(onDashboard: true)],
       ),
       body: RefreshIndicator(
         onRefresh: _loadMyListings, // pull down to reload

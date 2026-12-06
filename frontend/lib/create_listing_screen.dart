@@ -1,10 +1,9 @@
 import 'dart:typed_data';
-
+import 'notification_bell.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-
 import 'api_service.dart';
 import 'auth_session.dart';
 import 'listing_api.dart';
@@ -174,6 +173,7 @@ class _CreateListingScreenState extends State<CreateListingScreen> {
             style: const TextStyle(fontWeight: FontWeight.bold)),
         backgroundColor: AppStyles.primaryColor,
         foregroundColor: Colors.white,
+        actions: const [NotificationBell()],
       ),
       body: Center(
         child: SingleChildScrollView(

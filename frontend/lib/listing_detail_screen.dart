@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-
+import 'notification_bell.dart';
 import 'styles.dart';
 import 'listing_model.dart';
 import 'request_rent_button.dart';
@@ -23,6 +23,7 @@ class ListingDetailScreen extends StatelessWidget {
         ),
         backgroundColor: AppStyles.primaryColor,
         foregroundColor: Colors.white,
+                actions: const [NotificationBell()],
       ),
       body: SingleChildScrollView(
         child: Column(

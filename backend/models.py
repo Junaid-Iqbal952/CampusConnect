@@ -103,3 +103,11 @@ class Message(Base):
     imageurl = Column(String, nullable=True)
     sentat = Column(DateTime, server_default=func.now())
     isread = Column(Boolean, server_default=false())
+    
+class Notification(Base):
+    __tablename__ = "notifications"
+
+    notificationid = Column(Integer, primary_key=True, autoincrement=True)
+    userid = Column(Integer, nullable=False)      # the owner who gets the alert
+    requestid = Column(Integer, nullable=False)   # the request that caused it
+    createdat = Column(DateTime, server_default=func.now())

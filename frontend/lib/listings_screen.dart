@@ -1,8 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
-
+import 'notification_bell.dart';
 import 'dart:convert';
-
 import 'app_drawer.dart';
 import 'styles.dart';
 import 'listing_model.dart';
@@ -99,6 +98,7 @@ class _ListingsScreenState extends State<ListingsScreen> {
           ),
         ),
         actions: [
+          const NotificationBell(),
           IconButton(
             icon: const Icon(Icons.chat_bubble_outline),
             onPressed: () {},

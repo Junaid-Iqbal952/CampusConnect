@@ -16,10 +16,11 @@ from typing import Optional
 from profile import router as profile_router
 from rental_requests import router as rental_requests_router
 from chats import router as chats_router
+from notifications import router as notifications_router
 
 load_dotenv()
 app = FastAPI(title="CampusConnect API")
-
+app.include_router(notifications_router)
 # The Flutter WEB app runs on a different port than this API, so the browser
 # needs CORS permission. "*" is fine for development; restrict before deploying.
 app.add_middleware(
