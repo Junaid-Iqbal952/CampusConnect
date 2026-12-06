@@ -323,3 +323,64 @@ def test_end_time_is_required(client, db_session):
     owner, _, _, _, first, _ = two_requests(client, db_session)
     res = client.post(f"/requests/{first}/approve", json={}, headers=auth(owner))
     assert res.status_code == 422
+
+
+# ---------------- SCRUM-38: owner sees all pending requests ----------------
+
+def incoming(client, token):
+    res = client.get("/requests/incoming", headers=auth(token))
+    assert res.status_code == 200
+    return res.json()
+
+
+def test_owner_sees_all_pending_requests_with_details(client, db_session):
+    owner, _, _, listing, first, second = two_requests(client, db_session)
+    items = incoming(client, owner)
+
+    assert len(items) == 2
+    assert {i["borrower_name"] for i in items} == {"Sara Ahmed", "Bilal Raza"}
+    assert set(items[0]) == {
+        "request_id", "listing_id", "listing_name", "listing_photo", "max_duration",
+        "borrower_name", "borrower_erp", "status", "requested_at",
+    }
+    assert items[0]["listing_id"] == listing
+    assert items[0]["listing_name"] == "Casio calculator"
+    assert items[0]["max_duration"] == 3
+    assert items[0]["status"] == "pending"
+    assert "T" in items[0]["requested_at"]
+    assert items[0]["request_id"] == second  # newest first
+
+
+def test_requests_are_grouped_by_listing(client, db_session):
+    owner, borrower, borrower_2, listing, _, _ = two_requests(client, db_session)
+    owner_id = client.get("/auth/me", headers=auth(owner)).json()["userid"]
+    other = add_listing(db_session, owner_id, title="Arduino kit")
+    send(client, borrower, other)
+
+    names = [i["listing_name"] for i in incoming(client, owner)]
+    assert names == ["Arduino kit", "Casio calculator", "Casio calculator"]
+
+
+def test_owner_only_sees_requests_for_their_own_listings(client, db_session):
+    owner, borrower, _, _, _, _ = two_requests(client, db_session)
+    borrower_id = client.get("/auth/me", headers=auth(borrower)).json()["userid"]
+    theirs = add_listing(db_session, borrower_id, title="Umbrella")
+    send(client, owner, theirs)
+
+    assert [i["listing_name"] for i in incoming(client, owner)] == ["Casio calculator", "Casio calculator"]
+    assert [i["listing_name"] for i in incoming(client, borrower)] == ["Umbrella"]
+
+
+def test_approved_and_declined_requests_leave_the_list(client, db_session):
+    owner, _, _, _, first, _ = two_requests(client, db_session)
+    approve(client, owner, first)
+    assert incoming(client, owner) == []
+
+
+def test_no_requests_gives_empty_list(client, db_session):
+    owner, _, _ = setup(client, db_session)
+    assert incoming(client, owner) == []
+
+
+def test_must_be_logged_in_to_see_requests(client):
+    assert client.get("/requests/incoming").status_code == 401
