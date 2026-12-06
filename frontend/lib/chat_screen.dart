@@ -141,6 +141,7 @@ class _ChatScreenState extends State<ChatScreen> {
   } */
 
   void _onTextChanged(String text) {
+    print("TYPING DETECTED: $text");
     if (text.isNotEmpty) {
       // Send immediately, no timer
       _token().then((token) {

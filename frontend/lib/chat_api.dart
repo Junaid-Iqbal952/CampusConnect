@@ -151,7 +151,7 @@ class ChatApi {
           Uri.parse('$apiBaseUrl/chats/$threadId/typing'),
           headers: {'Authorization': 'Bearer $token'},
         )
-        .timeout(const Duration(seconds: 5));
+        .timeout(const Duration(seconds: 15));
   }
 
   Future<bool> checkTypingStatus({
@@ -163,7 +163,7 @@ class ChatApi {
           Uri.parse('$apiBaseUrl/chats/$threadId/typing'),
           headers: {'Authorization': 'Bearer $token'},
         )
-        .timeout(const Duration(seconds: 5));
+        .timeout(const Duration(seconds: 15));
     if (res.statusCode != 200) return false;
     return jsonDecode(res.body)['is_typing'] == true;
   }
