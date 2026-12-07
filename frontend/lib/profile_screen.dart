@@ -5,6 +5,7 @@ import 'notification_bell.dart';
 import 'dart:convert';
 import 'styles.dart';
 import 'app_drawer.dart';
+import 'go_to_listings_button.dart';
 
 class ProfileScreen extends StatefulWidget {
   final String? username;
@@ -109,6 +110,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         actions: const [NotificationBell()],
       ),
       drawer: widget.username == null ? const AppDrawer() : null,
+      floatingActionButton: const GoToListingsButton(),
       body: isLoading
           ? const Center(child: CircularProgressIndicator())
           : errorMessage != null

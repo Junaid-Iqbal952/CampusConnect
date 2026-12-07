@@ -40,6 +40,15 @@ class _AppDrawerState extends State<AppDrawer> {
   /// so Back returns to where the user was.
   void _open(Widget page) {
     Navigator.pop(context);
+    // Is the page we are inside right now the same type as the one tapped?
+    final alreadyHere = switch (page) {
+      MyDashboardScreen() =>
+        context.findAncestorWidgetOfExactType<MyDashboardScreen>() != null,
+      ProfileScreen() =>
+        context.findAncestorWidgetOfExactType<ProfileScreen>() != null,
+      _ => false,
+    };
+    if (alreadyHere) return;
     Navigator.push(context, MaterialPageRoute(builder: (_) => page));
   }
 

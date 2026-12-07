@@ -5,6 +5,7 @@ import 'styles.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'auth_session.dart';
 import 'auth_validators.dart';
+import 'go_to_listings_button.dart';
 
 // Use http://10.0.2.2:8000 for Android Emulator, or http://127.0.0.1:8000 for Windows/Web/iOS Simulator
 const String _kBaseUrl = 'http://127.0.0.1:8000';
@@ -263,6 +264,8 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
           onPressed: () => Navigator.pop(context),
         ),
       ),
+      floatingActionButton:
+          widget.isChangePassword ? const GoToListingsButton() : null,
       body: Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.symmetric(horizontal: 24),

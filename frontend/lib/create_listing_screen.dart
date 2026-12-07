@@ -9,6 +9,7 @@ import 'auth_session.dart';
 import 'listing_api.dart';
 import 'listing_model.dart';
 import 'styles.dart';
+import 'go_to_listings_button.dart';
 
 /// The "post a listing" form, also used to EDIT a listing (SCRUM-24).
 /// Pass [listing] to edit it; leave it out to post a new one.
@@ -175,9 +176,10 @@ class _CreateListingScreenState extends State<CreateListingScreen> {
         foregroundColor: Colors.white,
         actions: const [NotificationBell()],
       ),
+      floatingActionButton: const GoToListingsButton(),
       body: Center(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 500),
             child: Form(

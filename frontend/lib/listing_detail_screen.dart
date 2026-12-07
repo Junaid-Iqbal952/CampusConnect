@@ -4,6 +4,7 @@ import 'styles.dart';
 import 'listing_model.dart';
 import 'request_rent_button.dart';
 import 'profile_screen.dart';
+import 'go_to_listings_button.dart';
 
 class ListingDetailScreen extends StatelessWidget {
   final Listing listing;
@@ -25,7 +26,9 @@ class ListingDetailScreen extends StatelessWidget {
         foregroundColor: Colors.white,
                 actions: const [NotificationBell()],
       ),
+      floatingActionButton: const GoToListingsButton(),
       body: SingleChildScrollView(
+        padding: const EdgeInsets.only(bottom: 88),       // ADD (keeps the button off the content)
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

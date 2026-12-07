@@ -7,6 +7,8 @@ import 'create_listing_screen.dart';
 import 'listing_api.dart';
 import 'listing_model.dart';
 import 'styles.dart';
+import 'go_to_listings_button.dart'; 
+import 'app_drawer.dart';
 
 /// "My Dashboard" (opened from the hamburger menu).
 ///
@@ -153,11 +155,13 @@ class _MyDashboardScreenState extends State<MyDashboardScreen> {
         foregroundColor: Colors.white,
         actions: const [NotificationBell(onDashboard: true)],
       ),
+      drawer: const AppDrawer(),
+      floatingActionButton: const GoToListingsButton(),
       body: RefreshIndicator(
         onRefresh: _loadMyListings, // pull down to reload
         child: ListView(
           key: const Key('dashboard_list'),
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
           children: [
             _sectionTitle('My Listings'),
             _myListingsSection(),
