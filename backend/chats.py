@@ -1,12 +1,21 @@
 """
+GET  /chats                                list user's chat threads
 GET  /chats/{thread_id}                    chat header info
 GET  /chats/{thread_id}/messages?after=0   load messages newer than "after"
 POST /chats/{thread_id}/messages           send a message   {"text": "..."}
+POST /chats/{thread_id}/read               mark incoming messages in chat as read
+GET  /users/{user_id}/online-status        check if user was active in last 60s
 
 create_chat_for_request() makes a chat when a rental request is accepted.
-
 """
-from fastapi import APIRouter, Depends, HTTPException, status
+from datetime import datetime, timezone
+import os
+import time
+from typing import Optional
+
+import cloudinary
+import cloudinary.uploader
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from fastapi.security import HTTPBearer
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -15,17 +24,12 @@ from database import get_db
 from models import ChatThread, Listing, Message, RentalRequest, ThreadParticipant, User
 from session import get_current_user
 
-import cloudinary
-import cloudinary.uploader
-from fastapi import UploadFile, File
-import os
-import time
-
 # HTTPBearer adds the "Authorize" button in /docs. The real login check is
 # still done by get_current_user.
 router = APIRouter(tags=["chats"], dependencies=[Depends(HTTPBearer(auto_error=False))])
 
 MAX_MESSAGE_LENGTH = 1000
+ONLINE_WINDOW_SECONDS = 60
 
 MSG_CHAT_NOT_FOUND = "Chat not found"
 MSG_NOT_IN_CHAT = "You are not part of this chat"
@@ -35,8 +39,26 @@ MSG_CLOSED = "This chat is closed"
 
 typing_status = {}
 
+
 class NewMessage(BaseModel):
     text: str
+
+
+def _format_utc_iso(dt: Optional[datetime]) -> Optional[str]:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _is_online(lastseen: Optional[datetime]) -> bool:
+    if lastseen is None:
+        return False
+    if lastseen.tzinfo is None:
+        lastseen = lastseen.replace(tzinfo=timezone.utc)
+    elapsed = (datetime.now(timezone.utc) - lastseen.astimezone(timezone.utc)).total_seconds()
+    return elapsed <= ONLINE_WINDOW_SECONDS
 
 
 def _get_my_thread(db: Session, thread_id: int, user_id: int) -> ChatThread:
@@ -59,6 +81,122 @@ def _message_to_dict(message: Message, my_user_id: int) -> dict:
         # Supabase saves UTC time. The "Z" tells Flutter that it is UTC.
         "sent_at": message.sentat.isoformat() + "Z" if message.sentat else None,
     }
+
+
+@router.get("/users/{user_id}/online-status")
+def get_user_online_status(
+    user_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    target = db.get(User, user_id)
+    if target is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    return {
+        "user_id": target.userid,
+        "is_online": _is_online(target.lastseen),
+        "last_seen": _format_utc_iso(target.lastseen),
+    }
+
+
+@router.get("/chats")
+def list_my_chats(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Inbox threads for the logged-in user (excludes completed listings)."""
+    my_thread_ids = [
+        row[0]
+        for row in db.query(ThreadParticipant.threadid)
+        .filter(ThreadParticipant.userid == user.userid)
+        .all()
+    ]
+    if not my_thread_ids:
+        return {"data": {"items": []}}
+
+    threads = (
+        db.query(ChatThread)
+        .filter(ChatThread.threadid.in_(my_thread_ids))
+        .order_by(ChatThread.createdat.desc(), ChatThread.threadid.desc())
+        .all()
+    )
+
+    items = []
+    for thread in threads:
+        listing = db.get(Listing, thread.listingid) if thread.listingid else None
+        if listing is not None and (listing.status or "").lower() == "complete":
+            continue
+
+        other = (
+            db.query(User)
+            .join(ThreadParticipant, ThreadParticipant.userid == User.userid)
+            .filter(
+                ThreadParticipant.threadid == thread.threadid,
+                User.userid != user.userid,
+            )
+            .first()
+        )
+
+        last_msg = (
+            db.query(Message)
+            .filter(Message.threadid == thread.threadid)
+            .order_by(Message.messageid.desc())
+            .first()
+        )
+
+        unread_count = (
+            db.query(Message)
+            .filter(
+                Message.threadid == thread.threadid,
+                Message.senderid != user.userid,
+                Message.isread.isnot(True),
+            )
+            .count()
+        )
+
+        if last_msg is None:
+            preview = "No messages yet"
+            last_at = _format_utc_iso(thread.createdat)
+        else:
+            if last_msg.text and last_msg.text.strip():
+                preview = last_msg.text.strip()
+            elif last_msg.imageurl:
+                preview = "Sent a photo"
+            else:
+                preview = "New message"
+            last_at = _format_utc_iso(last_msg.sentat)
+
+        items.append({
+            "thread_id": thread.threadid,
+            "other_user_id": other.userid if other else None,
+            "other_user_name": other.name if other else "Unknown user",
+            "listing_id": listing.listingid if listing else None,
+            "listing_title": listing.title if listing else "Item removed",
+            "last_message": preview,
+            "last_message_at": last_at,
+            "unread_count": unread_count,
+        })
+
+    items.sort(key=lambda x: x["last_message_at"] or "", reverse=True)
+    return {"data": {"items": items}}
+
+
+@router.post("/chats/{thread_id}/read")
+def mark_chat_read(
+    thread_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Marks all unread messages sent by others in this thread as read."""
+    _get_my_thread(db, thread_id, user.userid)
+
+    db.query(Message).filter(
+        Message.threadid == thread_id,
+        Message.senderid != user.userid,
+        Message.isread.isnot(True),
+    ).update({"isread": True}, synchronize_session=False)
+    db.commit()
+    return {"message": "OK"}
 
 
 @router.get("/chats/{thread_id}")
@@ -142,9 +280,11 @@ def create_chat_for_request(db: Session, request_id: int) -> int:
     )
     existing = (
         db.query(ChatThread)
-        .filter(ChatThread.listingid == listing.listingid,
-                ChatThread.threadid.in_(borrower_threads),
-                ChatThread.isclosed.isnot(True))
+        .filter(
+            ChatThread.listingid == listing.listingid,
+            ChatThread.threadid.in_(borrower_threads),
+            ChatThread.isclosed.isnot(True),
+        )
         .first()
     )
     if existing is not None:
@@ -157,11 +297,15 @@ def create_chat_for_request(db: Session, request_id: int) -> int:
     db.add_all([
         ThreadParticipant(threadid=thread.threadid, userid=listing.userid),
         ThreadParticipant(threadid=thread.threadid, userid=request.borrowerid),
-        Message(threadid=thread.threadid, senderid=request.borrowerid,
-                text=f"I'm interested in {listing.title}"),
+        Message(
+            threadid=thread.threadid,
+            senderid=request.borrowerid,
+            text=f"I'm interested in {listing.title}",
+        ),
     ])
     db.flush()
     return thread.threadid
+
 
 @router.post("/chats/{thread_id}/upload-image")
 def upload_chat_image(
@@ -174,10 +318,10 @@ def upload_chat_image(
     thread = _get_my_thread(db, thread_id, user.userid)
     if thread.isclosed:
         raise HTTPException(status_code=409, detail=MSG_CLOSED)
-        
+
     # 2. Configure Cloudinary (it automatically reads CLOUDINARY_URL from .env)
     cloudinary.config(secure=True)
-    
+
     try:
         # 3. Upload the file to Cloudinary
         upload_result = cloudinary.uploader.upload(file.file, folder="campusconnect_chat")
@@ -190,9 +334,10 @@ def upload_chat_image(
     db.add(message)
     db.commit()
     db.refresh(message)
-    
+
     # 5. Return the saved message
     return {"data": _message_to_dict(message, user.userid)}
+
 
 @router.post("/chats/{thread_id}/typing")
 def set_typing(
@@ -205,6 +350,7 @@ def set_typing(
     print(f"=== PING RECEIVED: User {user.userid} is typing in thread {thread_id} ===")
     return {"message": "OK"}
 
+
 @router.get("/chats/{thread_id}/typing")
 def get_typing(
     thread_id: int,
@@ -212,9 +358,9 @@ def get_typing(
     db: Session = Depends(get_db),
 ):
     _get_my_thread(db, thread_id, user.userid)
-    status = typing_status.get(thread_id)
-    if status and status["user_id"] != user.userid:
+    status_info = typing_status.get(thread_id)
+    if status_info and status_info["user_id"] != user.userid:
         # If the other person typed in the last 3 seconds, they are typing
-        if time.time() - status["time"] < 3:
+        if time.time() - status_info["time"] < 3:
             return {"is_typing": True}
     return {"is_typing": False}

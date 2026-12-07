@@ -57,4 +57,9 @@ def get_current_user(
     if (user.activedeviceid or "") != payload.get("did", ""):
         _unauthorized(MSG_OTHER_DEVICE)
 
+    # 5. Track user activity for SCRUM-35 online status (active in last 60s).
+    user.lastseen = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(user)
+
     return user

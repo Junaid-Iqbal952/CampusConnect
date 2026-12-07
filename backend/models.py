@@ -21,6 +21,8 @@ class User(Base):
     email = Column(String, unique=True, nullable=False)
     passwordhash = Column(String, nullable=False)
     activedeviceid = Column(String, nullable=True)
+    lastseen = Column(DateTime(timezone=True), nullable=True)
+
 
 class Listing(Base):
     __tablename__ = "listings"
@@ -38,6 +40,7 @@ class Listing(Base):
     # We never set these two: the database fills them in (status = 'available').
     status = Column(String, server_default="available")
     postedat = Column(DateTime, server_default=func.now())
+
 
 # ---------- Rental requests (SCRUM-37) ----------
 # The table already exists in Supabase (Sprint 0 schema).
@@ -74,7 +77,6 @@ class Rental(Base):
     status = Column(String)
 
 
-
 # Chat (SCRUM-29)
 
 class ChatThread(Base):
@@ -103,7 +105,8 @@ class Message(Base):
     imageurl = Column(String, nullable=True)
     sentat = Column(DateTime, server_default=func.now())
     isread = Column(Boolean, server_default=false())
-    
+
+
 class Notification(Base):
     __tablename__ = "notifications"
 
