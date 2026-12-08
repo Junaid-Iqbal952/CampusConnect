@@ -12,8 +12,13 @@ import 'profile_screen.dart';
 ///
 /// Add it to any page with:   Scaffold(drawer: const AppDrawer(), ...)
 /// The page's top-left menu button then opens it.
+///
+/// [onReturn] runs when the user comes BACK from a page opened from the menu.
+/// The Listings page passes its reload, so changes made on those pages
+/// (e.g. approving a request makes an item Active, SCRUM-49) show at once.
 class AppDrawer extends StatefulWidget {
-  const AppDrawer({super.key});
+  final VoidCallback? onReturn;
+  const AppDrawer({super.key, this.onReturn});
 
   @override
   State<AppDrawer> createState() => _AppDrawerState();
@@ -37,8 +42,10 @@ class _AppDrawerState extends State<AppDrawer> {
   }
 
   /// Close the menu first, then open the page on top of the current one,
-  /// so Back returns to where the user was.
+  /// so Back returns to where the user was. When the user comes back,
+  /// [AppDrawer.onReturn] lets that page reload.
   void _open(Widget page) {
+    final onReturn = widget.onReturn; // the menu is closed by the time we return
     Navigator.pop(context);
     // Is the page we are inside right now the same type as the one tapped?
     final alreadyHere = switch (page) {
@@ -49,7 +56,8 @@ class _AppDrawerState extends State<AppDrawer> {
       _ => false,
     };
     if (alreadyHere) return;
-    Navigator.push(context, MaterialPageRoute(builder: (_) => page));
+    Navigator.push(context, MaterialPageRoute(builder: (_) => page))
+        .then((_) => onReturn?.call());
   }
 
   void _openCampusMap(

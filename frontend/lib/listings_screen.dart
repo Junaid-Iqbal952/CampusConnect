@@ -98,7 +98,9 @@ class _ListingsScreenState extends State<ListingsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.grey[100],
-      drawer: const AppDrawer(),
+      // Reload when coming back from a menu page, so e.g. an item that was just
+      // approved (now Active, SCRUM-49) disappears from the feed.
+      drawer: AppDrawer(onReturn: fetchListings),
       appBar: AppBar(
         centerTitle: true,
         title: const Text(

@@ -151,4 +151,31 @@ void main() {
     expect(find.byKey(const Key('app_drawer')), findsOneWidget);
     expect(find.text('My Dashboard'), findsOneWidget);
   });
+
+  testWidgets('coming back from a menu page calls onReturn (Listings reloads)',
+      (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    var returns = 0;
+    final key = GlobalKey<ScaffoldState>();
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        key: key,
+        drawer: AppDrawer(onReturn: () => returns++),
+        appBar: AppBar(),
+        body: const Text('page under the menu'),
+      ),
+    ));
+    key.currentState!.openDrawer();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Change Password'));
+    await tester.pumpAndSettle();
+    expect(returns, 0); // still on the opened page
+
+    await tester.tap(find.byIcon(Icons.arrow_back_ios_new)); // its back arrow
+    await tester.pumpAndSettle();
+    expect(returns, 1);
+    expect(find.text('page under the menu'), findsOneWidget);
+  });
 }
