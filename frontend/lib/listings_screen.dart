@@ -1,13 +1,18 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
-import 'notification_bell.dart';
-import 'dart:convert';
-import 'app_drawer.dart';
-import 'styles.dart';
-import 'listing_model.dart';
-import 'listing_detail_screen.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
 import 'api_service.dart';
+import 'app_drawer.dart';
+import 'chat_api.dart';
 import 'create_listing_screen.dart';
+import 'listing_detail_screen.dart';
+import 'listing_model.dart';
+import 'my_chats_screen.dart';
+import 'notification_bell.dart';
+import 'styles.dart';
 
 class ListingsScreen extends StatefulWidget {
   const ListingsScreen({Key? key}) : super(key: key);
@@ -18,10 +23,12 @@ class ListingsScreen extends StatefulWidget {
 
 class _ListingsScreenState extends State<ListingsScreen> {
   final TextEditingController _searchController = TextEditingController();
+  final ChatApi _chatApi = ChatApi();
 
   List<Listing> listings = [];
   bool isLoading = true;
   String? errorMessage;
+  int totalUnreadChats = 0;
 
   String selectedCampus = "All";
   String selectedSort = "newest";
@@ -30,6 +37,19 @@ class _ListingsScreenState extends State<ListingsScreen> {
   void initState() {
     super.initState();
     fetchListings();
+    _fetchUnreadCount();
+  }
+
+  Future<void> _fetchUnreadCount() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final token = prefs.getString('auth_token') ?? '';
+      if (token.isEmpty) return;
+      final chats = await _chatApi.getChats(token: token);
+      final total = chats.fold<int>(0, (sum, c) => sum + c.unreadCount);
+      if (!mounted) return;
+      setState(() => totalUnreadChats = total);
+    } catch (_) {}
   }
 
   Future<void> fetchListings() async {
@@ -56,9 +76,7 @@ class _ListingsScreenState extends State<ListingsScreen> {
         final items = data['data']['items'] as List;
 
         setState(() {
-          listings = items
-              .map((json) => Listing.fromJson(json))
-              .toList();
+          listings = items.map((json) => Listing.fromJson(json)).toList();
           isLoading = false;
         });
       } else {
@@ -100,8 +118,22 @@ class _ListingsScreenState extends State<ListingsScreen> {
         actions: [
           const NotificationBell(),
           IconButton(
-            icon: const Icon(Icons.chat_bubble_outline),
-            onPressed: () {},
+            key: const Key('open_chats_button'),
+            tooltip: 'My Chats',
+            icon: Badge(
+              label: Text('$totalUnreadChats'),
+              isLabelVisible: totalUnreadChats > 0,
+              backgroundColor: Colors.red,
+              textColor: Colors.white,
+              child: const Icon(Icons.chat_bubble_outline),
+            ),
+            onPressed: () async {
+              await Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const MyChatsScreen()),
+              );
+              if (mounted) _fetchUnreadCount();
+            },
           ),
         ],
       ),

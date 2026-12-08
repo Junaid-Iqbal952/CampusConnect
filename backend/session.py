@@ -3,7 +3,7 @@ Login tokens that remember WHICH device they were made for (SP1-08),
 plus the check that every protected route uses.
 """
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Dict, Optional
 
 import jwt
 from fastapi import Depends, Header, HTTPException, status
@@ -15,6 +15,18 @@ from security import JWT_ALGORITHM, JWT_SECRET, TOKEN_LIFETIME_DAYS  # only read
 
 MSG_SESSION_EXPIRED = "Session expired. Please log in again"
 MSG_OTHER_DEVICE = "You were logged in on another device"
+
+# In-memory activity timestamps (user_id -> last active UTC datetime)
+# so SCRUM-35 works without altering the database schema.
+_last_seen_by_user: Dict[int, datetime] = {}
+
+
+def touch_user_activity(user_id: int) -> None:
+    _last_seen_by_user[user_id] = datetime.now(timezone.utc)
+
+
+def get_user_last_seen(user_id: int) -> Optional[datetime]:
+    return _last_seen_by_user.get(user_id)
 
 
 def create_session_token(user_id: int, device_id: str) -> str:
@@ -56,5 +68,8 @@ def get_current_user(
     # 4. THE ONE-DEVICE RULE: the token's device must be the user's current device.
     if (user.activedeviceid or "") != payload.get("did", ""):
         _unauthorized(MSG_OTHER_DEVICE)
+
+    # 5. Track user activity for SCRUM-35 online status (active in last 60s).
+    touch_user_activity(user.userid)
 
     return user

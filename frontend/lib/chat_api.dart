@@ -18,6 +18,40 @@ class ChatHeader {
   });
 }
 
+/// Summary row for the My Chats inbox (SCRUM-32 & SCRUM-33).
+class ChatSummary {
+  final int threadId;
+  final int? otherUserId;
+  final String otherUserName;
+  final int? listingId;
+  final String listingTitle;
+  final String lastMessage;
+  final String? lastMessageAt;
+  final int unreadCount;
+
+  ChatSummary({
+    required this.threadId,
+    required this.otherUserId,
+    required this.otherUserName,
+    required this.listingId,
+    required this.listingTitle,
+    required this.lastMessage,
+    required this.lastMessageAt,
+    required this.unreadCount,
+  });
+
+  factory ChatSummary.fromJson(Map<String, dynamic> json) => ChatSummary(
+    threadId: json['thread_id'] as int,
+    otherUserId: json['other_user_id'] as int?,
+    otherUserName: json['other_user_name']?.toString() ?? 'Unknown user',
+    listingId: json['listing_id'] as int?,
+    listingTitle: json['listing_title']?.toString() ?? 'Item',
+    lastMessage: json['last_message']?.toString() ?? '',
+    lastMessageAt: json['last_message_at']?.toString(),
+    unreadCount: (json['unread_count'] as int?) ?? 0,
+  );
+}
+
 /// One message (one bubble).
 class ChatMessage {
   final int id;
@@ -40,10 +74,37 @@ class ChatMessage {
   );
 }
 
-/// Talks to backend/chats.py (SCRUM-29).
+/// Talks to backend/chats.py (SCRUM-29, SCRUM-32, SCRUM-33).
 class ChatApi {
   final http.Client _client;
   ChatApi({http.Client? client}) : _client = client ?? http.Client();
+
+  /// GET /chats
+  Future<List<ChatSummary>> getChats({required String token}) async {
+    final res = await _call(
+      () => _client.get(
+        Uri.parse('$apiBaseUrl/chats'),
+        headers: {'Authorization': 'Bearer $token'},
+      ),
+    );
+    if (res.statusCode != 200) throw _error(res);
+    final items = jsonDecode(res.body)['data']['items'] as List;
+    return items.map((json) => ChatSummary.fromJson(json)).toList();
+  }
+
+  /// POST /chats/{threadId}/read
+  Future<void> markChatRead({
+    required String token,
+    required int threadId,
+  }) async {
+    final res = await _call(
+      () => _client.post(
+        Uri.parse('$apiBaseUrl/chats/$threadId/read'),
+        headers: {'Authorization': 'Bearer $token'},
+      ),
+    );
+    if (res.statusCode != 200) throw _error(res);
+  }
 
   /// GET /chats/{threadId}
   Future<ChatHeader> getHeader({

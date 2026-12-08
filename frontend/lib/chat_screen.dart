@@ -1,13 +1,29 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api_service.dart';
 import 'auth_session.dart';
 import 'chat_api.dart';
+import 'online_dot.dart';
 import 'styles.dart';
+
+/// Info for the top bar of the chat (extended with otherUserId for OnlineDot).
+class ChatHeaderInfo {
+  final int? otherUserId;
+  final String otherUserName;
+  final String listingTitle;
+  final bool isClosed;
+
+  ChatHeaderInfo({
+    required this.otherUserId,
+    required this.otherUserName,
+    required this.listingTitle,
+    required this.isClosed,
+  });
+}
 
 /// One chat between the owner and the borrower (SCRUM-29).
 /// Open it with: ChatScreen(threadId: 5)
@@ -25,31 +41,33 @@ class _ChatScreenState extends State<ChatScreen> {
   final TextEditingController _textController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
 
-  ChatHeader? _header;
+  ChatHeaderInfo? _header;
   final List<ChatMessage> _messages = [];
   bool _isLoading = true;
   bool _isFetching = false;
   bool _isSending = false;
-  bool _isTyping = false; // <-- ADDED for Typing Dots
+  bool _isTyping = false;
+  bool _markedReadOnOpen = false;
   String? _errorMessage;
   Timer? _timer;
-  Timer? _typingTimer; // <-- ADDED for Typing Dots
+  Timer? _typingTimer;
 
   @override
   void initState() {
     super.initState();
+    _markReadOnce();
     _refresh();
     // Check for new messages and typing status every 3 seconds.
     _timer = Timer.periodic(const Duration(seconds: 3), (_) {
       _refresh();
-      _checkTyping(); // <-- ADDED
+      _checkTyping();
     });
   }
 
   @override
   void dispose() {
     _timer?.cancel();
-    _typingTimer?.cancel(); // <-- ADDED
+    _typingTimer?.cancel();
     _textController.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -60,15 +78,36 @@ class _ChatScreenState extends State<ChatScreen> {
     return prefs.getString('auth_token') ?? '';
   }
 
+  Future<void> _markReadOnce() async {
+    if (_markedReadOnOpen) return;
+    _markedReadOnOpen = true;
+    try {
+      final token = await _token();
+      if (token.isNotEmpty) {
+        await _api.markChatRead(token: token, threadId: widget.threadId);
+      }
+    } catch (_) {}
+  }
+
   /// Loads the top bar (first time only) and any new messages.
   Future<void> _refresh() async {
     if (_isFetching) return;
     _isFetching = true;
     try {
       final token = await _token();
-      final header =
-          _header ??
-          await _api.getHeader(token: token, threadId: widget.threadId);
+      ChatHeaderInfo? header = _header;
+      if (header == null) {
+        final rawHeader = await _api.getHeader(
+          token: token,
+          threadId: widget.threadId,
+        );
+        header = ChatHeaderInfo(
+          otherUserId: null,
+          otherUserName: rawHeader.otherUserName,
+          listingTitle: rawHeader.listingTitle,
+          isClosed: rawHeader.isClosed,
+        );
+      }
       final newMessages = await _api.getMessages(
         token: token,
         threadId: widget.threadId,
@@ -119,31 +158,14 @@ class _ChatScreenState extends State<ChatScreen> {
         token: token,
         threadId: widget.threadId,
       );
-      print("TYPING STATUS FROM SERVER: $isTyping");
       if (mounted && isTyping != _isTyping) {
         setState(() => _isTyping = isTyping);
       }
-    } catch (e) {
-      print("TYPING ERROR: $e");
-    }
+    } catch (_) {}
   }
 
-  /* void _onTextChanged(String text) {
-    if (text.isNotEmpty) {
-      _typingTimer?.cancel();
-      _typingTimer = Timer(const Duration(milliseconds: 100), () async {
-        try {
-          final token = await _token();
-          await _api.sendTypingStatus(token: token, threadId: widget.threadId);
-        } catch (_) {}
-      });
-    }
-  } */
-
   void _onTextChanged(String text) {
-    print("TYPING DETECTED: $text");
     if (text.isNotEmpty) {
-      // Send immediately, no timer
       _token().then((token) {
         _api.sendTypingStatus(token: token, threadId: widget.threadId);
       });
@@ -186,7 +208,19 @@ class _ChatScreenState extends State<ChatScreen> {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(_header?.otherUserName ?? 'Chat'),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Text(
+                    _header?.otherUserName ?? 'Chat',
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                OnlineDot(userId: _header?.otherUserId),
+              ],
+            ),
             if (_header != null)
               Text(_header!.listingTitle, style: const TextStyle(fontSize: 12)),
           ],
@@ -265,13 +299,11 @@ class _ChatScreenState extends State<ChatScreen> {
                     MaterialPageRoute(
                       builder: (context) => Scaffold(
                         backgroundColor: Colors.black,
-                        // Make the AppBar transparent so it blends with the black background
                         appBar: AppBar(
                           backgroundColor: Colors.transparent,
                           elevation: 0,
                           iconTheme: const IconThemeData(color: Colors.white),
                         ),
-                        // Allow the image to extend behind the AppBar so it centers perfectly
                         extendBodyBehindAppBar: true,
                         body: Center(
                           child: InteractiveViewer(
@@ -341,7 +373,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 key: const Key('chat_input'),
                 controller: _textController,
                 maxLength: 1000,
-                onChanged: _onTextChanged, // <-- CONNECTED TYPING DOTS
+                onChanged: _onTextChanged,
                 decoration: const InputDecoration(
                   hintText: 'Type a message',
                   counterText: '',
