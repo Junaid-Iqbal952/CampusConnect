@@ -341,7 +341,7 @@ def test_owner_sees_all_pending_requests_with_details(client, db_session):
     assert {i["borrower_name"] for i in items} == {"Sara Ahmed", "Bilal Raza"}
     assert set(items[0]) == {
         "request_id", "listing_id", "listing_name", "listing_photo", "max_duration",
-        "borrower_name", "borrower_erp", "status", "requested_at",
+        "borrower_name", "borrower_erp", "status", "requested_at", "end_time", "thread_id",
     }
     assert items[0]["listing_id"] == listing
     assert items[0]["listing_name"] == "Casio calculator"
@@ -371,10 +371,36 @@ def test_owner_only_sees_requests_for_their_own_listings(client, db_session):
     assert [i["listing_name"] for i in incoming(client, borrower)] == ["Umbrella"]
 
 
-def test_approved_and_declined_requests_leave_the_list(client, db_session):
-    owner, _, _, _, first, _ = two_requests(client, db_session)
-    approve(client, owner, first)
-    assert incoming(client, owner) == []
+def test_approved_request_stays_with_chat_and_end_time_declined_leave(client, db_session):
+    owner, _, _, listing, first, second = two_requests(client, db_session)
+    approve(client, owner, first, in_hours(30))
+
+    items = incoming(client, owner)
+    assert len(items) == 1  # the declined request is gone
+    item = items[0]
+    assert item["request_id"] == first
+    assert item["status"] == "approved"
+    assert item["borrower_name"] == "Sara Ahmed"
+    assert item["end_time"].endswith("Z")
+    assert item["thread_id"]  # the chat Ayesha's code opened on approve
+
+    # It is the chat between the owner and this borrower about this item.
+    thread = db_session.execute(
+        text("SELECT listingid, borrowerid FROM chat_threads WHERE threadid = :t"),
+        {"t": item["thread_id"]},
+    ).fetchone()
+    borrower_id = db_session.execute(
+        text("SELECT borrowerid FROM rental_requests WHERE requestid = :r"), {"r": first}
+    ).scalar()
+    assert tuple(thread) == (listing, borrower_id)
+
+
+def test_pending_requests_have_no_chat_or_end_time(client, db_session):
+    owner, _, _, _, _, _ = two_requests(client, db_session)
+    for item in incoming(client, owner):
+        assert item["status"] == "pending"
+        assert item["end_time"] is None
+        assert item["thread_id"] is None
 
 
 def test_no_requests_gives_empty_list(client, db_session):

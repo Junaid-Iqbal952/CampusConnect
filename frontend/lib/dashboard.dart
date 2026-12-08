@@ -6,6 +6,8 @@ import 'auth_session.dart';
 import 'create_listing_screen.dart';
 import 'listing_api.dart';
 import 'listing_model.dart';
+import 'pending_requests_section.dart';
+import 'rental_request_api.dart';
 import 'styles.dart';
 import 'go_to_listings_button.dart'; 
 import 'app_drawer.dart';
@@ -14,10 +16,11 @@ import 'app_drawer.dart';
 ///
 /// The page is a list of SECTIONS, one under the other:
 ///   1. My Listings (SCRUM-51)
-///   2. Pending requests (SCRUM-38, Junaid): add it in build() below.
+///   2. Pending requests (SCRUM-38): pending_requests_section.dart
 class MyDashboardScreen extends StatefulWidget {
   final ListingApi? api; // tests can pass a fake one
-  const MyDashboardScreen({super.key, this.api});
+  final RentalRequestApi? requestsApi; // tests can pass a fake one
+  const MyDashboardScreen({super.key, this.api, this.requestsApi});
 
   @override
   State<MyDashboardScreen> createState() => _MyDashboardScreenState();
@@ -25,6 +28,7 @@ class MyDashboardScreen extends StatefulWidget {
 
 class _MyDashboardScreenState extends State<MyDashboardScreen> {
   late final ListingApi _api = widget.api ?? ListingApi();
+  final _requestsKey = GlobalKey<PendingRequestsSectionState>();
 
   List<Listing> _myListings = [];
   bool _isLoading = true;
@@ -158,7 +162,13 @@ class _MyDashboardScreenState extends State<MyDashboardScreen> {
       drawer: const AppDrawer(),
       floatingActionButton: const GoToListingsButton(),
       body: RefreshIndicator(
-        onRefresh: _loadMyListings, // pull down to reload
+        onRefresh: () async {
+          // pull down to reload both sections
+          await Future.wait([
+            _loadMyListings(),
+            _requestsKey.currentState?.reload() ?? Future.value(),
+          ]);
+        },
         child: ListView(
           key: const Key('dashboard_list'),
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
@@ -166,10 +176,14 @@ class _MyDashboardScreenState extends State<MyDashboardScreen> {
             _sectionTitle('My Listings'),
             _myListingsSection(),
 
-            // SCRUM-38 (Junaid): add the "Pending requests" section here, e.g.
-            // const SizedBox(height: 24),
-            // _sectionTitle('Pending requests'),
-            // ...
+            const SizedBox(height: 24),
+            _sectionTitle('Requests'),
+            PendingRequestsSection(
+              key: _requestsKey,
+              api: widget.requestsApi,
+              // Approving makes the item Active: reload My Listings to show it.
+              onApproved: _loadMyListings,
+            ),
           ],
         ),
       ),

@@ -18,7 +18,62 @@ class RequestStatus {
   });
 }
 
-/// Talks to backend/rental_requests.py (SCRUM-37, 39, 49).
+/// One pending request, as the owner sees it (GET /requests/incoming, SCRUM-38).
+class IncomingRequest {
+  final int requestId;
+  final int listingId;
+  final String listingName;
+  final String listingPhoto;
+  final int maxDurationDays;
+  final String borrowerName;
+  final String borrowerErp;
+  final DateTime requestedAt; // local time
+  final String status; // "pending" or "approved"
+  final DateTime? endTime; // approved only: when the rental ends (local time)
+  final int? threadId; // approved only: the chat with this borrower
+
+  bool get isApproved => status == 'approved';
+
+  IncomingRequest({
+    required this.requestId,
+    required this.listingId,
+    required this.listingName,
+    required this.listingPhoto,
+    required this.maxDurationDays,
+    required this.borrowerName,
+    required this.borrowerErp,
+    required this.requestedAt,
+    this.status = 'pending',
+    this.endTime,
+    this.threadId,
+  });
+
+  factory IncomingRequest.fromJson(Map<String, dynamic> j) {
+    // The server stores UTC without a zone; mark it as UTC, then show local time.
+    DateTime? utc(dynamic value) {
+      if (value == null) return null;
+      final raw = value.toString();
+      return DateTime.tryParse(raw.endsWith('Z') || raw.contains('+') ? raw : '${raw}Z')
+          ?.toLocal();
+    }
+    final parsed = utc(j['requested_at']);
+    return IncomingRequest(
+      requestId: j['request_id'] as int,
+      listingId: j['listing_id'] as int,
+      listingName: j['listing_name']?.toString() ?? '',
+      listingPhoto: j['listing_photo']?.toString() ?? '',
+      maxDurationDays: j['max_duration'] is int ? j['max_duration'] as int : 1,
+      borrowerName: j['borrower_name']?.toString() ?? '',
+      borrowerErp: j['borrower_erp']?.toString() ?? '',
+      requestedAt: parsed ?? DateTime.now(),
+      status: j['status']?.toString() ?? 'pending',
+      endTime: utc(j['end_time']),
+      threadId: j['thread_id'] is int ? j['thread_id'] as int : null,
+    );
+  }
+}
+
+/// Talks to backend/rental_requests.py (SCRUM-37, 38, 39, 49).
 class RentalRequestApi {
   final http.Client _client;
   RentalRequestApi({http.Client? client}) : _client = client ?? http.Client();
@@ -75,6 +130,19 @@ class RentalRequestApi {
           : '$base.';
     }
     throw _error(res);
+  }
+
+  /// SCRUM-38: the logged-in owner's pending requests, grouped by listing.
+  Future<List<IncomingRequest>> getIncoming({required String token}) async {
+    final res = await _call(() => _client.get(
+          Uri.parse('$apiBaseUrl/requests/incoming'),
+          headers: {'Authorization': 'Bearer $token'},
+        ));
+    if (res.statusCode != 200) throw _error(res);
+    final list = jsonDecode(res.body) as List;
+    return list
+        .map((e) => IncomingRequest.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList();
   }
 
   // ---------- helpers ----------

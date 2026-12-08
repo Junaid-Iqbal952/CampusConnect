@@ -252,18 +252,30 @@ def incoming_requests(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Pending requests for the logged-in owner's available listings.
-    Grouped by listing (so they can be compared), newest request first in each."""
+    """The logged-in owner's requests, grouped by listing (so they can be compared):
+    - pending requests for items that are still available (with an Approve button), and
+    - the approved request of each item that is rented out right now, with when the
+      rental ends and the chat thread to talk to that borrower (SCRUM-54/55).
+    Declined requests are left out. Newest first within each item."""
     rows = db.execute(
         text(f"""
             SELECT r.requestid, r.listingid, l.title, l.photourl, l.maxduration,
-                   u.name, u.erp, r.status, r.requestedat
+                   u.name, u.erp, r.status, r.requestedat,
+                   rt.endtime,
+                   (SELECT MAX(t.threadid) FROM chat_threads t
+                     WHERE t.listingid = r.listingid AND t.borrowerid = r.borrowerid
+                       AND COALESCE(t.isclosed, false) = false) AS threadid
             FROM rental_requests r
             JOIN listings l ON l.listingid = r.listingid
             JOIN users u ON u.userid = r.borrowerid
+            LEFT JOIN rentals rt ON rt.requestid = r.requestid AND rt.status = '{RENTAL_ACTIVE}'
             WHERE l.userid = :owner
-              AND r.status = '{REQUEST_PENDING}'
-              AND COALESCE(l.status, '{LISTING_AVAILABLE}') = '{LISTING_AVAILABLE}'
+              AND (
+                (r.status = '{REQUEST_PENDING}'
+                   AND COALESCE(l.status, '{LISTING_AVAILABLE}') = '{LISTING_AVAILABLE}')
+                OR
+                (r.status = '{REQUEST_APPROVED}' AND l.status = '{LISTING_ACTIVE}')
+              )
             ORDER BY l.title, r.listingid, r.requestedat DESC, r.requestid DESC
         """),
         {"owner": user.userid},
@@ -280,6 +292,9 @@ def incoming_requests(
             "borrower_erp": row[6],
             "status": row[7],
             "requested_at": _iso(row[8]),
+            # Only for an approved request (else null):
+            "end_time": (_iso(row[9]) + "Z") if row[9] is not None else None,
+            "thread_id": row[10],
         }
         for row in rows
     ]

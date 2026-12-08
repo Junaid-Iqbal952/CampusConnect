@@ -51,7 +51,7 @@ All need `Authorization: Bearer <token>`.
 |---|---|---|---|
 | POST | `/listings/{id}/request` | 201 `{request_id, status: "pending", message}` | 400 own listing, 404 no such listing, 409 already requested / not available |
 | GET | `/listings/{id}/request-status` | 200 `{is_owner, already_requested, listing_available}` | 404 |
-| GET | `/requests/incoming` (SCRUM-38) | 200 list of the owner's pending requests: `{request_id, listing_id, listing_name, listing_photo, max_duration, borrower_name, borrower_erp, status, requested_at}`, grouped by listing, newest first in each | 401 |
+| GET | `/requests/incoming` (SCRUM-38) | 200 list of the owner's requests, grouped by listing, newest first in each: pending ones for available items, plus the approved one of each item rented out now. Fields: `{request_id, listing_id, listing_name, listing_photo, max_duration, borrower_name, borrower_erp, status, requested_at, end_time, thread_id}` (`end_time` and `thread_id` only for approved) | 401 |
 | POST | `/requests/{request_id}/approve` (SCRUM-39 + 49, owner only). Body: `{"end_time": "2026-12-03T12:00:00Z"}` | 200 `{request_id, status: "approved", declined_count, rental_id, start_time, end_time, message}`. Other pending requests for the item become `declined`, a `rentals` row starts now (status `active`), and the listing becomes `active` (leaves the feed) | 400 end time in the past / beyond the listing's max duration (days), 403 not your listing, 404 no such request, 409 not pending / item not available / already approved one, 422 no end_time |
 
 Enum words (`pending`, `approved`, `declined`, listing `available`/`active`, rental `active`) are constants at the top of `rental_requests.py`. Rental times are stored in UTC.
