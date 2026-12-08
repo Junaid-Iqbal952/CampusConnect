@@ -223,6 +223,16 @@ def approve_request(
         text(f"UPDATE listings SET status = '{LISTING_ACTIVE}' WHERE listingid = :listing"),
         {"listing": listing_id},
     )
+    # Every request for this item is now handled (one approved, the rest declined),
+    # so the owner's "X requested your item" alerts for it are cleared.
+    db.execute(
+        text("""
+            DELETE FROM notifications
+            WHERE userid = :owner
+              AND requestid IN (SELECT requestid FROM rental_requests WHERE listingid = :listing)
+        """),
+        {"owner": user.userid, "listing": listing_id},
+    )
     thread_id = create_chat_for_request(db, request_id)
     db.commit()
 

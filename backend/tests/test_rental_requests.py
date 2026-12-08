@@ -410,3 +410,25 @@ def test_no_requests_gives_empty_list(client, db_session):
 
 def test_must_be_logged_in_to_see_requests(client):
     assert client.get("/requests/incoming").status_code == 401
+
+
+def owner_alert_count(db, owner_token, client):
+    owner_id = client.get("/auth/me", headers=auth(owner_token)).json()["userid"]
+    db.expire_all()
+    return db.execute(
+        text("SELECT COUNT(*) FROM notifications WHERE userid = :o"), {"o": owner_id}
+    ).scalar()
+
+
+def test_approving_clears_the_owners_request_alerts_for_that_item(client, db_session):
+    owner, borrower, _, listing, first, _ = two_requests(client, db_session)
+    owner_id = client.get("/auth/me", headers=auth(owner)).json()["userid"]
+    other = add_listing(db_session, owner_id, title="Arduino kit")
+    send(client, borrower, other)
+    assert owner_alert_count(db_session, owner, client) == 3  # 2 for this item, 1 for the other
+
+    approve(client, owner, first)
+
+    # This item's alerts are gone; the other item's alert stays.
+    assert owner_alert_count(db_session, owner, client) == 1
+    assert len(client.get("/notifications", headers=auth(owner)).json()) == 1
