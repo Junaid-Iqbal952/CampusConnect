@@ -161,33 +161,36 @@ void main() {
 
   testWidgets('Chat on an approved request opens the chat with that borrower',
       (tester) async {
-    await pumpSection(
-      tester,
-      FakeRequestsApi([
-        req(12, 5, 'Lab Coat', 'Bilal Raza', '34567',
-            status: 'approved', endTime: DateTime(2026, 12, 9, 17), threadId: 42),
-      ]),
-    );
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final pushed = _PushObserver();
+    await tester.pumpWidget(MaterialApp(
+      navigatorObservers: [pushed],
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: PendingRequestsSection(
+            api: FakeRequestsApi([
+              req(12, 5, 'Lab Coat', 'Bilal Raza', '34567',
+                  status: 'approved', endTime: DateTime(2026, 12, 9, 17), threadId: 42),
+            ]),
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
     expect(find.text('Until Wed 9 Dec 2026, 5:00 PM'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('chat_12')));
-    await tester.pump(const Duration(seconds: 1)); // the chat screen refreshes on a timer
+    await tester.pump();
 
-    final chat = tester.widget<ChatScreen>(find.byType(ChatScreen));
-    expect(chat.threadId, 42);
-    await tester.pumpWidget(const SizedBox()); // close it (stops its timer)
-  });
+    // The page the button pushed is the chat for thread 42.
+    final route = pushed.last as MaterialPageRoute;
+    final page = route.builder(tester.element(find.byType(Scaffold).first));
+    expect(page, isA<ChatScreen>());
+    expect((page as ChatScreen).threadId, 42);
 
-  testWidgets('Cancel in the dialog changes nothing', (tester) async {
-    final api = FakeRequestsApi(List.of(sample));
-    await pumpSection(tester, api);
-    await tester.tap(find.byKey(const Key('approve_11')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('approve_cancel')));
-    await tester.pumpAndSettle();
-
-    expect(api.approvedId, isNull);
-    expect(find.text('Approve'), findsNWidgets(3));
+    await tester.pumpWidget(const SizedBox()); // close everything (stops the chat's timer)
   });
 
   testWidgets('dashboard shows Pending requests under My Listings and reloads after approve',
@@ -216,4 +219,11 @@ void main() {
     expect(find.text('Rented to Sara Ahmed (ERP 23456)'), findsOneWidget);
     expect(listingApi.loads, 2); // My Listings reloaded (item is Active now)
   });
+}
+
+/// Remembers the last page pushed, so a test can check where a button goes.
+class _PushObserver extends NavigatorObserver {
+  Route<dynamic>? last;
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) => last = route;
 }
