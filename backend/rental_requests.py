@@ -4,6 +4,7 @@ Rental requests.
 SCRUM-37  POST /listings/{listing_id}/request        borrower sends a request ("I'm interested")
           GET  /listings/{listing_id}/request-status  for the detail page button
 SCRUM-38  GET  /requests/incoming                     owner's pending requests (dashboard)
+SCRUM-53  GET  /requests/outgoing                     borrower's own requests + their status
 SCRUM-39  POST /requests/{request_id}/approve         owner approves one request,
                                                       the other pending ones are declined
 SCRUM-49  (same endpoint) body {"end_time": ...}      owner sets when the rental ends;
@@ -305,6 +306,51 @@ def incoming_requests(
             # Only for an approved request (else null):
             "end_time": (_iso(row[9]) + "Z") if row[9] is not None else None,
             "thread_id": row[10],
+        }
+        for row in rows
+    ]
+
+
+# ---------- SCRUM-53: borrower sees the status of their requests ----------
+
+@router.get("/requests/outgoing")
+def outgoing_requests(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Everything the logged-in user has requested, newest first, with its status:
+    pending / approved / declined. An approved one also has when the rental ends
+    and the chat with the owner (SCRUM-54/55)."""
+    rows = db.execute(
+        text(f"""
+            SELECT r.requestid, r.listingid, l.title, l.photourl,
+                   o.name, r.status, r.requestedat,
+                   rt.endtime,
+                   (SELECT MAX(t.threadid) FROM chat_threads t
+                     WHERE t.listingid = r.listingid AND t.borrowerid = r.borrowerid
+                       AND COALESCE(t.isclosed, false) = false) AS threadid
+            FROM rental_requests r
+            JOIN listings l ON l.listingid = r.listingid
+            JOIN users o ON o.userid = l.userid
+            LEFT JOIN rentals rt ON rt.requestid = r.requestid AND rt.status = '{RENTAL_ACTIVE}'
+            WHERE r.borrowerid = :me
+            ORDER BY r.requestedat DESC, r.requestid DESC
+        """),
+        {"me": user.userid},
+    ).fetchall()
+
+    return [
+        {
+            "request_id": row[0],
+            "listing_id": row[1],
+            "listing_name": row[2],
+            "listing_photo": row[3] or "",
+            "owner_name": row[4],
+            "status": row[5],  # pending / approved / declined
+            "requested_at": _iso(row[6]),
+            # Only for an approved request with an active rental (else null):
+            "end_time": (_iso(row[7]) + "Z") if row[7] is not None else None,
+            "thread_id": row[8] if row[5] == REQUEST_APPROVED else None,
         }
         for row in rows
     ]

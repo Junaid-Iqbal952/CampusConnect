@@ -6,6 +6,7 @@ import 'auth_session.dart';
 import 'create_listing_screen.dart';
 import 'listing_api.dart';
 import 'listing_model.dart';
+import 'my_requests_section.dart';
 import 'pending_requests_section.dart';
 import 'rental_request_api.dart';
 import 'styles.dart';
@@ -16,7 +17,8 @@ import 'app_drawer.dart';
 ///
 /// The page is a list of SECTIONS, one under the other:
 ///   1. My Listings (SCRUM-51)
-///   2. Pending requests (SCRUM-38): pending_requests_section.dart
+///   2. Requests to me, the owner (SCRUM-38): pending_requests_section.dart
+///   3. My Requests, what I asked to rent (SCRUM-53): my_requests_section.dart
 class MyDashboardScreen extends StatefulWidget {
   final ListingApi? api; // tests can pass a fake one
   final RentalRequestApi? requestsApi; // tests can pass a fake one
@@ -29,6 +31,7 @@ class MyDashboardScreen extends StatefulWidget {
 class _MyDashboardScreenState extends State<MyDashboardScreen> {
   late final ListingApi _api = widget.api ?? ListingApi();
   final _requestsKey = GlobalKey<PendingRequestsSectionState>();
+  final _myRequestsKey = GlobalKey<MyRequestsSectionState>();
 
   List<Listing> _myListings = [];
   bool _isLoading = true;
@@ -163,10 +166,11 @@ class _MyDashboardScreenState extends State<MyDashboardScreen> {
       floatingActionButton: const GoToListingsButton(),
       body: RefreshIndicator(
         onRefresh: () async {
-          // pull down to reload both sections
+          // pull down to reload every section
           await Future.wait([
             _loadMyListings(),
             _requestsKey.currentState?.reload() ?? Future.value(),
+            _myRequestsKey.currentState?.reload() ?? Future.value(),
           ]);
         },
         child: ListView(
@@ -184,6 +188,10 @@ class _MyDashboardScreenState extends State<MyDashboardScreen> {
               // Approving makes the item Active: reload My Listings to show it.
               onApproved: _loadMyListings,
             ),
+
+            const SizedBox(height: 24),
+            _sectionTitle('My Requests'),
+            MyRequestsSection(key: _myRequestsKey, api: widget.requestsApi),
           ],
         ),
       ),

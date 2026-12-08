@@ -40,6 +40,9 @@ class FakeRequestsApi extends RentalRequestApi {
   FakeRequestsApi(this.pending, {this.loadError});
 
   @override
+  Future<List<OutgoingRequest>> getOutgoing({required String token}) async => [];
+
+  @override
   Future<List<IncomingRequest>> getIncoming({required String token}) async {
     if (loadError != null) throw loadError!;
     return List.of(pending);

@@ -432,3 +432,59 @@ def test_approving_clears_the_owners_request_alerts_for_that_item(client, db_ses
     # This item's alerts are gone; the other item's alert stays.
     assert owner_alert_count(db_session, owner, client) == 1
     assert len(client.get("/notifications", headers=auth(owner)).json()) == 1
+
+
+# ---------------- SCRUM-53: borrower sees the status of their requests ----------------
+
+def outgoing(client, token):
+    res = client.get("/requests/outgoing", headers=auth(token))
+    assert res.status_code == 200
+    return res.json()
+
+
+def test_borrower_sees_pending_request_with_details(client, db_session):
+    _, borrower, listing = setup(client, db_session)
+    request_id = send(client, borrower, listing)
+
+    items = outgoing(client, borrower)
+    assert len(items) == 1
+    item = items[0]
+    assert set(item) == {
+        "request_id", "listing_id", "listing_name", "listing_photo", "owner_name",
+        "status", "requested_at", "end_time", "thread_id",
+    }
+    assert item["request_id"] == request_id
+    assert item["listing_name"] == "Casio calculator"
+    assert item["owner_name"] == "Ali Khan"
+    assert item["status"] == "pending"
+    assert item["end_time"] is None and item["thread_id"] is None
+
+
+def test_accepted_and_rejected_show_for_each_borrower(client, db_session):
+    owner, borrower, borrower_2, _, first, second = two_requests(client, db_session)
+    approve(client, owner, first, in_hours(30))
+
+    accepted = outgoing(client, borrower)[0]
+    assert accepted["status"] == "approved"
+    assert accepted["end_time"].endswith("Z")
+    assert accepted["thread_id"]  # the chat with the owner
+
+    rejected = outgoing(client, borrower_2)[0]
+    assert rejected["request_id"] == second
+    assert rejected["status"] == "declined"
+    assert rejected["end_time"] is None and rejected["thread_id"] is None
+
+
+def test_requests_are_newest_first_and_only_mine(client, db_session):
+    owner, borrower, _, listing, _, _ = two_requests(client, db_session)
+    owner_id = client.get("/auth/me", headers=auth(owner)).json()["userid"]
+    newer = add_listing(db_session, owner_id, title="Arduino kit")
+    send(client, borrower, newer)
+
+    names = [i["listing_name"] for i in outgoing(client, borrower)]
+    assert names == ["Arduino kit", "Casio calculator"]
+    assert outgoing(client, owner) == []  # the owner requested nothing
+
+
+def test_must_be_logged_in_to_see_my_requests(client):
+    assert client.get("/requests/outgoing").status_code == 401
