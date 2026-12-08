@@ -84,6 +84,7 @@ class ChatThread(Base):
 
     threadid = Column(Integer, primary_key=True, autoincrement=True)
     listingid = Column(Integer, nullable=True)
+    borrowerid = Column(Integer, nullable=True)   # new after database change
     isclosed = Column(Boolean, server_default=false())
     createdat = Column(DateTime, server_default=func.now())
 

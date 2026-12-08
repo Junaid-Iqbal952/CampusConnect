@@ -279,31 +279,29 @@ def create_chat_for_request(db: Session, request_id: int) -> int:
     borrower_threads = db.query(ThreadParticipant.threadid).filter(
         ThreadParticipant.userid == request.borrowerid
     )
-    existing = (
-        db.query(ChatThread)
-        .filter(
-            ChatThread.listingid == listing.listingid,
-            ChatThread.threadid.in_(borrower_threads),
-            ChatThread.isclosed.isnot(True),
-        )
-        .first()
+    existing = (db.query(ChatThread)
+    .filter(ChatThread.listingid == listing.listingid,
+            ChatThread.borrowerid == request.borrowerid,
+            ChatThread.isclosed.isnot(True))
+    .first()
     )
     if existing is not None:
         return existing.threadid
 
-    thread = ChatThread(listingid=listing.listingid)
+    thread = ChatThread(listingid=listing.listingid, borrowerid=request.borrowerid)
     db.add(thread)
     db.flush()  # gives us thread.threadid before the commit
 
     db.add_all([
         ThreadParticipant(threadid=thread.threadid, userid=listing.userid),
         ThreadParticipant(threadid=thread.threadid, userid=request.borrowerid),
-        Message(
-            threadid=thread.threadid,
-            senderid=request.borrowerid,
-            text=f"I'm interested in {listing.title}",
-        ),
     ])
+    db.flush()   # participants must exist before the message
+    db.add(Message(
+    threadid=thread.threadid,
+    senderid=request.borrowerid,
+    text=f"I'm interested in {listing.title}",
+    ))
     db.flush()
     return thread.threadid
 
