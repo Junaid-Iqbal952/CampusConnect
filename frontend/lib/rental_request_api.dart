@@ -73,7 +73,52 @@ class IncomingRequest {
   }
 }
 
-/// Talks to backend/rental_requests.py (SCRUM-37, 38, 39, 49).
+/// One of MY requests, as the borrower sees it (GET /requests/outgoing, SCRUM-53).
+class OutgoingRequest {
+  final int requestId;
+  final int listingId;
+  final String listingName;
+  final String listingPhoto;
+  final String ownerName;
+  final String status; // "pending" / "approved" / "declined"
+  final DateTime requestedAt; // local time
+  final DateTime? endTime; // approved only (local time)
+  final int? threadId; // approved only: the chat with the owner
+
+  OutgoingRequest({
+    required this.requestId,
+    required this.listingId,
+    required this.listingName,
+    required this.listingPhoto,
+    required this.ownerName,
+    required this.status,
+    required this.requestedAt,
+    this.endTime,
+    this.threadId,
+  });
+
+  factory OutgoingRequest.fromJson(Map<String, dynamic> j) {
+    DateTime? utc(dynamic value) {
+      if (value == null) return null;
+      final raw = value.toString();
+      return DateTime.tryParse(raw.endsWith('Z') || raw.contains('+') ? raw : '${raw}Z')
+          ?.toLocal();
+    }
+    return OutgoingRequest(
+      requestId: j['request_id'] as int,
+      listingId: j['listing_id'] as int,
+      listingName: j['listing_name']?.toString() ?? '',
+      listingPhoto: j['listing_photo']?.toString() ?? '',
+      ownerName: j['owner_name']?.toString() ?? '',
+      status: j['status']?.toString() ?? 'pending',
+      requestedAt: utc(j['requested_at']) ?? DateTime.now(),
+      endTime: utc(j['end_time']),
+      threadId: j['thread_id'] is int ? j['thread_id'] as int : null,
+    );
+  }
+}
+
+/// Talks to backend/rental_requests.py (SCRUM-37, 38, 39, 49, 53).
 class RentalRequestApi {
   final http.Client _client;
   RentalRequestApi({http.Client? client}) : _client = client ?? http.Client();
@@ -142,6 +187,19 @@ class RentalRequestApi {
     final list = jsonDecode(res.body) as List;
     return list
         .map((e) => IncomingRequest.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList();
+  }
+
+  /// SCRUM-53: the logged-in user's own requests, newest first.
+  Future<List<OutgoingRequest>> getOutgoing({required String token}) async {
+    final res = await _call(() => _client.get(
+          Uri.parse('$apiBaseUrl/requests/outgoing'),
+          headers: {'Authorization': 'Bearer $token'},
+        ));
+    if (res.statusCode != 200) throw _error(res);
+    final list = jsonDecode(res.body) as List;
+    return list
+        .map((e) => OutgoingRequest.fromJson(Map<String, dynamic>.from(e as Map)))
         .toList();
   }
 
