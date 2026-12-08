@@ -219,6 +219,22 @@ void main() {
     expect(find.text('Rented to Sara Ahmed (ERP 23456)'), findsOneWidget);
     expect(listingApi.loads, 2); // My Listings reloaded (item is Active now)
   });
+
+  testWidgets('after the end time, the owner is told to collect the item', (tester) async {
+    await pumpSection(
+      tester,
+      FakeRequestsApi([
+        req(12, 5, 'Lab Coat', 'Bilal Raza', '34567',
+            status: 'approved',
+            endTime: DateTime.now().subtract(const Duration(hours: 2)),
+            threadId: 42),
+      ]),
+    );
+    expect(find.byKey(const Key('collect_12')), findsOneWidget);
+    expect(find.textContaining('Collect your item!'), findsOneWidget);
+    expect(find.textContaining('Until '), findsNothing);
+    expect(find.byKey(const Key('chat_12')), findsOneWidget); // can still chat
+  });
 }
 
 /// Remembers the last page pushed, so a test can check where a button goes.

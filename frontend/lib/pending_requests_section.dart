@@ -209,10 +209,22 @@ class PendingRequestsSectionState extends State<PendingRequestsSection> {
               children: [
                 Text('Rented to ${r.borrowerName} (ERP ${r.borrowerErp})',
                     style: const TextStyle(fontWeight: FontWeight.w600)),
-                if (r.endTime != null)
+                if (r.endTime != null && r.endTime!.isAfter(DateTime.now()))
                   Text(
                     'Until ${formatEndTime(r.endTime!)}',
                     style: TextStyle(color: Colors.grey[600], fontSize: 12),
+                  )
+                // FR-4.2: once the time is up, the owner is told to collect the item.
+                // (Marking the rental overdue/complete is SCRUM-41/42/43.)
+                else if (r.endTime != null)
+                  Text(
+                    'Ended ${formatEndTime(r.endTime!)} · Collect your item!',
+                    key: Key('collect_${r.requestId}'),
+                    style: TextStyle(
+                      color: Colors.green[700],
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
               ],
             ),
