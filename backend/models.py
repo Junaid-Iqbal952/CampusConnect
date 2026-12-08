@@ -21,7 +21,7 @@ class User(Base):
     email = Column(String, unique=True, nullable=False)
     passwordhash = Column(String, nullable=False)
     activedeviceid = Column(String, nullable=True)
-    lastseen = Column(DateTime(timezone=True), nullable=True)
+   ##lastseen = Column(DateTime(timezone=True), nullable=True)
 
 
 class Listing(Base):

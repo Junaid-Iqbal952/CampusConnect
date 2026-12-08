@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 from database import get_db
 from models import ChatThread, Listing, Message, RentalRequest, ThreadParticipant, User
-from session import get_current_user
+from session import get_current_user, get_user_last_seen
 
 # HTTPBearer adds the "Authorize" button in /docs. The real login check is
 # still done by get_current_user.
@@ -92,10 +92,11 @@ def get_user_online_status(
     target = db.get(User, user_id)
     if target is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    last_seen = get_user_last_seen(target.userid)
     return {
         "user_id": target.userid,
-        "is_online": _is_online(target.lastseen),
-        "last_seen": _format_utc_iso(target.lastseen),
+        "is_online": _is_online(last_seen),
+        "last_seen": _format_utc_iso(last_seen),
     }
 
 
