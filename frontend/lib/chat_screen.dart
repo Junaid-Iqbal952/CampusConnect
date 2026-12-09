@@ -181,13 +181,27 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  DateTime _lastTypingPing = DateTime.fromMillisecondsSinceEpoch(0);
+
   void _onTextChanged(String text) {
+    if (text.isEmpty) return;
+    final now = DateTime.now();
+    if (now.difference(_lastTypingPing) < const Duration(seconds: 2)) return;
+    _lastTypingPing = now;
+    _token().then((token) {
+      _api
+          .sendTypingStatus(token: token, threadId: widget.threadId)
+          .catchError((e) => debugPrint('typing ping failed: $e'));
+    });
+  }
+
+  /* void _onTextChanged(String text) {
     if (text.isNotEmpty) {
       _token().then((token) {
         _api.sendTypingStatus(token: token, threadId: widget.threadId);
       });
     }
-  }
+  } */
 
   /* void _onTextChanged(String text) {
     print("TYPING DETECTED: $text");

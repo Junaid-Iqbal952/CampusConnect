@@ -265,6 +265,9 @@ def send_message(
     message = Message(threadid=thread_id, senderid=user.userid, text=clean_text)
     db.add(message)
     db.commit()
+
+    typing_status.get(thread_id, {}).pop(user.userid, None)  # Clear typing status for this user
+
     db.refresh(message)
     return {"data": _message_to_dict(message, user.userid)}
 
@@ -332,13 +335,16 @@ def upload_chat_image(
     message = Message(threadid=thread_id, senderid=user.userid, text=None, imageurl=image_url)
     db.add(message)
     db.commit()
+
+    typing_status.get(thread_id, {}).pop(user.userid, None)  # Clear typing status for this user
+
     db.refresh(message)
 
     # 5. Return the saved message
     return {"data": _message_to_dict(message, user.userid)}
 
 
-@router.post("/chats/{thread_id}/typing")
+""" @router.post("/chats/{thread_id}/typing")
 def set_typing(
     thread_id: int,
     user: User = Depends(get_current_user),
@@ -362,4 +368,25 @@ def get_typing(
         # If the other person typed in the last 3 seconds, they are typing
         if time.time() - status_info["time"] < 10:
             return {"is_typing": True}
-    return {"is_typing": False}
+    return {"is_typing": False} """
+
+TYPING_TTL_SECONDS = 5
+typing_status: dict[int, dict[int, float]] = {}  # thread_id -> {user_id: timestamp}
+
+@router.post("/chats/{thread_id}/typing")
+def set_typing(thread_id: int, user: User = Depends(get_current_user),
+               db: Session = Depends(get_db)):
+    _get_my_thread(db, thread_id, user.userid)
+    typing_status.setdefault(thread_id, {})[user.userid] = time.time()
+    return {"message": "OK"}
+
+@router.get("/chats/{thread_id}/typing")
+def get_typing(thread_id: int, user: User = Depends(get_current_user),
+               db: Session = Depends(get_db)):
+    _get_my_thread(db, thread_id, user.userid)
+    now = time.time()
+    is_typing = any(
+        uid != user.userid and now - ts < TYPING_TTL_SECONDS
+        for uid, ts in typing_status.get(thread_id, {}).items()
+    )
+    return {"is_typing": is_typing}
