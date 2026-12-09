@@ -167,17 +167,17 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _checkTyping() async {
     try {
       final token = await _token();
-      final isTyping = await _api.checkTypingStatus(
+      final serverSaysTyping = await _api.checkTypingStatus(
         token: token,
         threadId: widget.threadId,
       );
-      // Only turn ON if the server says the other person is typing.
-      // Do NOT turn OFF here, because the local _typingTimer handles that.
-      if (mounted && isTyping != _isTyping) {
-        setState(() => _isTyping = isTyping);
+      print("SERVER SAYS TYPING: $serverSaysTyping"); // Check your terminal!
+
+      if (mounted && serverSaysTyping != _isTyping) {
+        setState(() => _isTyping = serverSaysTyping);
       }
     } catch (e) {
-      print("TYPING ERROR: $e");
+      print("TYPING CHECK ERROR: $e");
     }
   }
 

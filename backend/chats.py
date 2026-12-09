@@ -360,6 +360,6 @@ def get_typing(
     status_info = typing_status.get(thread_id)
     if status_info and status_info["user_id"] != user.userid:
         # If the other person typed in the last 3 seconds, they are typing
-        if time.time() - status_info["time"] < 3:
+        if time.time() - status_info["time"] < 10:
             return {"is_typing": True}
     return {"is_typing": False}
