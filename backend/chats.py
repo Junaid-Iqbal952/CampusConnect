@@ -371,22 +371,29 @@ def get_typing(
     return {"is_typing": False} """
 
 TYPING_TTL_SECONDS = 5
-typing_status: dict[int, dict[int, float]] = {}  # thread_id -> {user_id: timestamp}
+
+def _utcnow_naive():
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 @router.post("/chats/{thread_id}/typing")
 def set_typing(thread_id: int, user: User = Depends(get_current_user),
                db: Session = Depends(get_db)):
     _get_my_thread(db, thread_id, user.userid)
-    typing_status.setdefault(thread_id, {})[user.userid] = time.time()
+    me = db.get(ThreadParticipant, (thread_id, user.userid))
+    me.typingat = _utcnow_naive()
+    db.commit()
     return {"message": "OK"}
 
 @router.get("/chats/{thread_id}/typing")
 def get_typing(thread_id: int, user: User = Depends(get_current_user),
                db: Session = Depends(get_db)):
     _get_my_thread(db, thread_id, user.userid)
-    now = time.time()
-    is_typing = any(
-        uid != user.userid and now - ts < TYPING_TTL_SECONDS
-        for uid, ts in typing_status.get(thread_id, {}).items()
+    other = (db.query(ThreadParticipant)
+             .filter(ThreadParticipant.threadid == thread_id,
+                     ThreadParticipant.userid != user.userid)
+             .first())
+    is_typing = bool(
+        other and other.typingat
+        and (_utcnow_naive() - other.typingat).total_seconds() < TYPING_TTL_SECONDS
     )
     return {"is_typing": is_typing}
