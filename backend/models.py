@@ -94,6 +94,7 @@ class ThreadParticipant(Base):
 
     threadid = Column(Integer, primary_key=True)
     userid = Column(Integer, primary_key=True)
+    typingat = Column(DateTime, nullable=True)  # when the user last typed
 
 
 class Message(Base):
