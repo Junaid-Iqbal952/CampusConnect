@@ -151,7 +151,7 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   // --- TYPING DOTS LOGIC ---
-  Future<void> _checkTyping() async {
+  /* Future<void> _checkTyping() async {
     try {
       final token = await _token();
       final isTyping = await _api.checkTypingStatus(
@@ -162,6 +162,23 @@ class _ChatScreenState extends State<ChatScreen> {
         setState(() => _isTyping = isTyping);
       }
     } catch (_) {}
+  } */
+
+  Future<void> _checkTyping() async {
+    try {
+      final token = await _token();
+      final isTyping = await _api.checkTypingStatus(
+        token: token,
+        threadId: widget.threadId,
+      );
+      // Only turn ON if the server says the other person is typing.
+      // Do NOT turn OFF here, because the local _typingTimer handles that.
+      if (mounted && isTyping != _isTyping) {
+        setState(() => _isTyping = isTyping);
+      }
+    } catch (e) {
+      print("TYPING ERROR: $e");
+    }
   }
 
   void _onTextChanged(String text) {
@@ -171,6 +188,31 @@ class _ChatScreenState extends State<ChatScreen> {
       });
     }
   }
+
+  /* void _onTextChanged(String text) {
+    print("TYPING DETECTED: $text");
+    if (text.isNotEmpty) {
+      // 1. Show dots instantly on your own screen
+      if (!_isTyping) {
+        setState(() => _isTyping = true);
+      }
+
+      // 2. Hide dots after 3 seconds of inactivity
+      _typingTimer?.cancel();
+      _typingTimer = Timer(const Duration(seconds: 3), () {
+        if (mounted) setState(() => _isTyping = false);
+      });
+
+      // 3. Send ping to the backend (for the other person)
+      _token().then((token) {
+        _api.sendTypingStatus(token: token, threadId: widget.threadId);
+      });
+    } else {
+      // If the text box is empty, hide the dots immediately
+      _typingTimer?.cancel();
+      if (mounted) setState(() => _isTyping = false);
+    }
+  } */
   // ---------------------------
 
   Future<void> _send() async {
