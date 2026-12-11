@@ -9,11 +9,17 @@ from dotenv import load_dotenv
 load_dotenv()
 
 
+# SPEED: phone photos can be 3-5 MB. Cloudinary shrinks them while uploading
+# (max 1200px wide, auto quality), so the feed loads much faster.
+SMALL_PHOTO = [{"width": 1200, "crop": "limit", "quality": "auto"}]
+
+
 def upload_listing_photo(photo_bytes: bytes) -> str:
     result = cloudinary.uploader.upload(
         photo_bytes,
         folder="campusconnect/listings",  # keeps our photos in one folder
         resource_type="image",
+        transformation=SMALL_PHOTO,
     )
     return result["secure_url"]
 
