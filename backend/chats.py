@@ -18,11 +18,13 @@ import cloudinary.uploader
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from fastapi.security import HTTPBearer
 from pydantic import BaseModel
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from database import get_db
 from models import ChatThread, Listing, Message, RentalRequest, ThreadParticipant, User
 from session import get_current_user, get_user_last_seen
+from cloudinary_utils import SMALL_PHOTO
 
 # HTTPBearer adds the "Authorize" button in /docs. The real login check is
 # still done by get_current_user.
@@ -122,38 +124,61 @@ def list_my_chats(
         .all()
     )
 
+    # SPEED: this used to run 4 queries for EVERY chat (listing, other person,
+    # last message, unread count). Now it's 4 queries in total, whatever the
+    # number of chats, and we match the results up in Python.
+    listing_ids = {t.listingid for t in threads if t.listingid}
+    listings_by_id = {
+        l.listingid: l
+        for l in db.query(Listing).filter(Listing.listingid.in_(listing_ids)).all()
+    } if listing_ids else {}
+
+    other_by_thread = {}
+    for thread_id, other_user in (
+        db.query(ThreadParticipant.threadid, User)
+        .join(User, ThreadParticipant.userid == User.userid)
+        .filter(
+            ThreadParticipant.threadid.in_(my_thread_ids),
+            User.userid != user.userid,
+        )
+        .all()
+    ):
+        other_by_thread.setdefault(thread_id, other_user)
+
+    # Newest message per chat: messages sorted newest first, keep the first one seen.
+    last_by_thread = {}
+    unread_by_thread = {}
+    newest_ids = (
+        db.query(Message.threadid, func.max(Message.messageid))
+        .filter(Message.threadid.in_(my_thread_ids))
+        .group_by(Message.threadid)
+        .all()
+    )
+    newest_message_ids = [mid for _, mid in newest_ids]
+    if newest_message_ids:
+        for m in db.query(Message).filter(Message.messageid.in_(newest_message_ids)).all():
+            last_by_thread[m.threadid] = m
+    for thread_id, count in (
+        db.query(Message.threadid, func.count(Message.messageid))
+        .filter(
+            Message.threadid.in_(my_thread_ids),
+            Message.senderid != user.userid,
+            Message.isread.isnot(True),
+        )
+        .group_by(Message.threadid)
+        .all()
+    ):
+        unread_by_thread[thread_id] = count
+
     items = []
     for thread in threads:
-        listing = db.get(Listing, thread.listingid) if thread.listingid else None
+        listing = listings_by_id.get(thread.listingid) if thread.listingid else None
         if listing is not None and (listing.status or "").lower() == "complete":
             continue
 
-        other = (
-            db.query(User)
-            .join(ThreadParticipant, ThreadParticipant.userid == User.userid)
-            .filter(
-                ThreadParticipant.threadid == thread.threadid,
-                User.userid != user.userid,
-            )
-            .first()
-        )
-
-        last_msg = (
-            db.query(Message)
-            .filter(Message.threadid == thread.threadid)
-            .order_by(Message.messageid.desc())
-            .first()
-        )
-
-        unread_count = (
-            db.query(Message)
-            .filter(
-                Message.threadid == thread.threadid,
-                Message.senderid != user.userid,
-                Message.isread.isnot(True),
-            )
-            .count()
-        )
+        other = other_by_thread.get(thread.threadid)
+        last_msg = last_by_thread.get(thread.threadid)
+        unread_count = unread_by_thread.get(thread.threadid, 0)
 
         if last_msg is None:
             preview = "No messages yet"
@@ -326,7 +351,9 @@ def upload_chat_image(
 
     try:
         # 3. Upload the file to Cloudinary
-        upload_result = cloudinary.uploader.upload(file.file, folder="campusconnect_chat")
+        upload_result = cloudinary.uploader.upload(
+            file.file, folder="campusconnect_chat", transformation=SMALL_PHOTO
+        )
         image_url = upload_result.get("secure_url")
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Image upload failed: {str(e)}")

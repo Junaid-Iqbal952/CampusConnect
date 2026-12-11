@@ -175,14 +175,14 @@ void main() {
           child: PendingRequestsSection(
             api: FakeRequestsApi([
               req(12, 5, 'Lab Coat', 'Bilal Raza', '34567',
-                  status: 'approved', endTime: DateTime(2026, 12, 9, 17), threadId: 42),
+                 status: 'approved', endTime: DateTime(2099, 12, 9, 17), threadId: 42),
             ]),
           ),
         ),
       ),
     ));
     await tester.pumpAndSettle();
-    expect(find.text('Until Wed 9 Dec 2026, 5:00 PM'), findsOneWidget);
+    expect(find.text('Until Wed 9 Dec 2099, 5:00 PM'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('chat_12')));
     await tester.pump();
