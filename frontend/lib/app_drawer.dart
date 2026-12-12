@@ -7,7 +7,7 @@ import 'coming_soon_screen.dart';
 import 'styles.dart';
 import 'create_listing_screen.dart';
 import 'profile_screen.dart';
-
+import 'history_screen.dart';
 /// SCRUM-26: the hamburger menu (see "Hamburger Menu" wireframe).
 ///
 /// Add it to any page with:   Scaffold(drawer: const AppDrawer(), ...)
@@ -205,6 +205,12 @@ class _AppDrawerState extends State<AppDrawer> {
               label: 'My Dashboard',
               onTap: () => _open(const MyDashboardScreen()),
             ),
+            _item(
+  icon: Icons.history,
+  label: 'My History',
+  onTap: () => _open(const HistoryScreen()),
+),
+            
             _item(
               icon: Icons.add_box_outlined,
               label: 'Post a New Listing',
