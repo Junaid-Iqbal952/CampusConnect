@@ -5,6 +5,7 @@ import 'api_service.dart';
 import 'approve_request_dialog.dart' show formatEndTime;
 import 'auth_session.dart';
 import 'history_api.dart';
+import 'rating_popup.dart';
 import 'styles.dart';
 
 class HistoryScreen extends StatefulWidget {
@@ -18,8 +19,10 @@ class HistoryScreen extends StatefulWidget {
 class _HistoryScreenState extends State<HistoryScreen>
     with SingleTickerProviderStateMixin {
   late final HistoryApi _api = widget.api ?? HistoryApi();
-  late final TabController _tabController =
-      TabController(length: 2, vsync: this);
+  late final TabController _tabController = TabController(
+    length: 2,
+    vsync: this,
+  );
 
   bool _includeActiveBorrowed = false;
   bool _loadingBorrowed = true;
@@ -145,10 +148,7 @@ class _HistoryScreenState extends State<HistoryScreen>
       ),
       body: TabBarView(
         controller: _tabController,
-        children: [
-          _borrowedTab(),
-          _allHistoryTab(),
-        ],
+        children: [_borrowedTab(), _allHistoryTab()],
       ),
     );
   }
@@ -205,60 +205,117 @@ class _HistoryScreenState extends State<HistoryScreen>
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       child: Padding(
         padding: const EdgeInsets.all(12),
-        child: Row(
+        child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _thumb(item.listingPhoto),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _thumb(item.listingPhoto),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(
-                        child: Text(
-                          item.listingName,
-                          style: const TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 16,
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              item.listingName,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 16,
+                              ),
+                            ),
                           ),
+                          _statusBadge(item.status),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Owner: ${item.ownerName} (ERP ${item.ownerErp})',
+                        style: TextStyle(color: Colors.grey[700], fontSize: 13),
+                      ),
+                      Text(
+                        '${item.campus} Campus · Condition: ${item.condition}',
+                        style: TextStyle(color: Colors.grey[600], fontSize: 12),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Rs ${item.hourlyRate.toStringAsFixed(0)} / hr',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w600,
+                          color: AppStyles.primaryColor,
+                          fontSize: 13,
                         ),
                       ),
-                      _statusBadge(item.status),
+                      if (item.startTime != null)
+                        Text(
+                          'From: ${formatEndTime(item.startTime!)}',
+                          style: TextStyle(
+                            color: Colors.grey[600],
+                            fontSize: 12,
+                          ),
+                        ),
+                      if (item.endTime != null)
+                        Text(
+                          'Until: ${formatEndTime(item.endTime!)}',
+                          style: TextStyle(
+                            color: Colors.grey[600],
+                            fontSize: 12,
+                          ),
+                        ),
                     ],
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Owner: ${item.ownerName} (ERP ${item.ownerErp})',
-                    style: TextStyle(color: Colors.grey[700], fontSize: 13),
-                  ),
-                  Text(
-                    '${item.campus} Campus · Condition: ${item.condition}',
-                    style: TextStyle(color: Colors.grey[600], fontSize: 12),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Rs ${item.hourlyRate.toStringAsFixed(0)} / hr',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w600,
-                      color: AppStyles.primaryColor,
-                      fontSize: 13,
-                    ),
-                  ),
-                  if (item.startTime != null)
-                    Text(
-                      'From: ${formatEndTime(item.startTime!)}',
-                      style: TextStyle(color: Colors.grey[600], fontSize: 12),
-                    ),
-                  if (item.endTime != null)
-                    Text(
-                      'Until: ${formatEndTime(item.endTime!)}',
-                      style: TextStyle(color: Colors.grey[600], fontSize: 12),
-                    ),
-                ],
-              ),
+                ),
+              ],
             ),
+            // RATE BUTTON (only if not yet rated)
+            if (item.status.toLowerCase() == 'complete' && !item.hasRated)
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: () async {
+                    final prefs = await SharedPreferences.getInstance();
+                    final token = prefs.getString('auth_token') ?? '';
+                    final submitted = await showDialog<bool>(
+                      context: context,
+                      barrierDismissible: false,
+                      builder: (_) => RatingPopup(
+                        listingId: item.listingId,
+                        listingName: item.listingName,
+                        otherPersonName: item.ownerName,
+                        token: token,
+                      ),
+                    );
+                    if (submitted == true) {
+                      _loadBorrowed();
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Rating submitted!')),
+                      );
+                    }
+                  },
+                  child: const Text(
+                    'Rate this rental',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ),
+            // RATED INDICATOR
+            if (item.status.toLowerCase() == 'complete' && item.hasRated)
+              const Align(
+                alignment: Alignment.centerRight,
+                child: Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text(
+                    '✓ Rated',
+                    style: TextStyle(
+                      color: Colors.green,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ),
           ],
         ),
       ),
@@ -411,10 +468,13 @@ class _HistoryScreenState extends State<HistoryScreen>
   Widget _statusBadge(String status) {
     final normalized = status.toLowerCase();
     final (Color fg, Color bg) = switch (normalized) {
-      'complete' || 'completed' || 'approved' || 'available' =>
-        (Colors.green[800]!, Colors.green[50]!),
-      'overdue' || 'declined' || 'rejected' =>
-        (Colors.red[700]!, Colors.red[50]!),
+      'complete' ||
+      'completed' ||
+      'approved' ||
+      'available' => (Colors.green[800]!, Colors.green[50]!),
+      'overdue' ||
+      'declined' ||
+      'rejected' => (Colors.red[700]!, Colors.red[50]!),
       _ => (Colors.grey[800]!, Colors.grey[200]!),
     };
     return Container(

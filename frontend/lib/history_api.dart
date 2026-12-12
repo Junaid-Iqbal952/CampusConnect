@@ -21,6 +21,7 @@ class BorrowedHistoryItem {
   final DateTime? startTime;
   final DateTime? endTime;
   final String status;
+  final bool hasRated; // <-- NEW
 
   BorrowedHistoryItem({
     required this.rentalId,
@@ -37,6 +38,7 @@ class BorrowedHistoryItem {
     required this.startTime,
     required this.endTime,
     required this.status,
+    required this.hasRated, // <-- NEW
   });
 
   factory BorrowedHistoryItem.fromJson(Map<String, dynamic> j) {
@@ -60,13 +62,14 @@ class BorrowedHistoryItem {
       startTime: parseLocal(j['start_time']),
       endTime: parseLocal(j['end_time']),
       status: j['status']?.toString() ?? 'complete',
+      hasRated: j['has_rated'] == true, // <-- NEW
     );
   }
 }
 
 class HistoryEventItem {
   final String id;
-  final String category; // borrowed | lent | listing | request
+  final String category;
   final String title;
   final String subtitle;
   final String photoUrl;
@@ -152,14 +155,10 @@ class HistoryApi {
     required String token,
     bool includeActive = false,
   }) async {
-    final uri = Uri.parse('$apiBaseUrl/history/borrowed').replace(
-      queryParameters: {'include_active': includeActive.toString()},
-    );
+    final uri = Uri.parse('$apiBaseUrl/history/borrowed')
+        .replace(queryParameters: {'include_active': includeActive.toString()});
     final res = await _send(
-      () => _client.get(
-        uri,
-        headers: {'Authorization': 'Bearer $token'},
-      ),
+      () => _client.get(uri, headers: {'Authorization': 'Bearer $token'}),
     );
     if (res.statusCode != 200) throw _mapError(res);
     final decoded = _decodeJson(res.body);
@@ -183,10 +182,7 @@ class HistoryApi {
       queryParameters: category == 'all' ? null : {'category': category},
     );
     final res = await _send(
-      () => _client.get(
-        uri,
-        headers: {'Authorization': 'Bearer $token'},
-      ),
+      () => _client.get(uri, headers: {'Authorization': 'Bearer $token'}),
     );
     if (res.statusCode != 200) throw _mapError(res);
     final decoded = _decodeJson(res.body);
