@@ -375,7 +375,12 @@ def borrowed_history(
             SELECT rt.rentalid, rt.listingid, l.title, l.photourl, l.campus,
                    l.hourlyrate, l.condition,
                    o.userid AS owner_id, o.name AS owner_name, o.erp AS owner_erp,
-                   rt.starttime, rt.endtime, rt.status
+                   rt.starttime, rt.endtime, rt.status,
+                   EXISTS (
+                       SELECT 1 FROM reviews 
+                       WHERE reviews.rentalid = rt.rentalid 
+                       AND reviews.reviewerid = :me
+                   ) AS has_rated
             FROM rentals rt
             JOIN listings l ON l.listingid = rt.listingid
             JOIN users o ON o.userid = rt.lenderid
@@ -403,6 +408,7 @@ def borrowed_history(
                     "start_time": _iso(r[10]) + "Z" if r[10] else None,
                     "end_time": _iso(r[11]) + "Z" if r[11] else None,
                     "status": r[12] or "complete",
+                    "has_rated": r[13],  # <-- NEW
                 }
                 for r in rows
             ]

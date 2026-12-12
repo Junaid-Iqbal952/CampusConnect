@@ -17,6 +17,7 @@ from profile import router as profile_router
 from rental_requests import router as rental_requests_router
 from chats import router as chats_router
 from notifications import router as notifications_router
+from ratings import router as ratings_router
 
 load_dotenv()
 app = FastAPI(title="CampusConnect API")
@@ -37,6 +38,7 @@ app.include_router(listings_router)
 app.include_router(profile_router)
 app.include_router(rental_requests_router)  # SCRUM-37
 app.include_router(chats_router) 
+app.include_router(ratings_router)
 
 # test database connection
 @app.get("/")
