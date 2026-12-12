@@ -28,6 +28,8 @@ from database import get_db
 from models import Listing, User
 from session import get_current_user
 from chats import create_chat_for_request
+from typing import Optional
+from fastapi import Query
 
 router = APIRouter(tags=["rental requests"])
 
@@ -354,3 +356,179 @@ def outgoing_requests(
         }
         for row in rows
     ]
+
+
+@router.get("/history/borrowed")
+def borrowed_history(
+    include_active: bool = Query(default=False),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    History of items the logged-in user has borrowed, with item & rental details.
+    By default returns past/completed/overdue rentals; set include_active=true to include active ones.
+    """
+    status_filter = "" if include_active else "AND rt.status <> 'active'"
+
+    rows = db.execute(
+        text(f"""
+            SELECT rt.rentalid, rt.listingid, l.title, l.photourl, l.campus,
+                   l.hourlyrate, l.condition,
+                   o.userid AS owner_id, o.name AS owner_name, o.erp AS owner_erp,
+                   rt.starttime, rt.endtime, rt.status
+            FROM rentals rt
+            JOIN listings l ON l.listingid = rt.listingid
+            JOIN users o ON o.userid = rt.lenderid
+            WHERE rt.borrowerid = :me
+              {status_filter}
+            ORDER BY COALESCE(rt.endtime, rt.starttime) DESC, rt.rentalid DESC
+        """),
+        {"me": user.userid},
+    ).fetchall()
+
+    return {
+        "data": {
+            "items": [
+                {
+                    "rental_id": r[0],
+                    "listing_id": r[1],
+                    "listing_name": r[2],
+                    "listing_photo": r[3] or "",
+                    "campus": r[4],
+                    "hourly_rate": float(r[5]) if r[5] is not None else 0.0,
+                    "condition": r[6] or "Not specified",
+                    "owner_id": r[7],
+                    "owner_name": r[8],
+                    "owner_erp": r[9],
+                    "start_time": _iso(r[10]) + "Z" if r[10] else None,
+                    "end_time": _iso(r[11]) + "Z" if r[11] else None,
+                    "status": r[12] or "complete",
+                }
+                for r in rows
+            ]
+        }
+    }
+
+@router.get("/history/all")
+def all_history(
+    category: Optional[str] = Query(default=None),  # borrowed | lent | listing | request
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Combined chronological activity history for the logged-in user:
+    - Items borrowed (as borrower in rentals)
+    - Items lent out (as lender in rentals)
+    - Listings posted by the user
+    - Rental requests submitted by the user
+    """
+    events = []
+
+    # 1. Borrowed rentals
+    borrowed_rows = db.execute(
+        text("""
+            SELECT rt.rentalid, l.title, l.photourl, rt.status,
+                   COALESCE(rt.endtime, rt.starttime) AS event_time,
+                   rt.starttime, rt.endtime, o.name AS owner_name, l.hourlyrate
+            FROM rentals rt
+            JOIN listings l ON l.listingid = rt.listingid
+            JOIN users o ON o.userid = rt.lenderid
+            WHERE rt.borrowerid = :me
+        """),
+        {"me": user.userid},
+    ).fetchall()
+    for r in borrowed_rows:
+        events.append({
+            "id": f"borrowed_{r[0]}",
+            "category": "borrowed",
+            "title": r[1],
+            "subtitle": f"Borrowed from {r[7]}",
+            "photo_url": r[2] or "",
+            "status": r[3] or "complete",
+            "hourly_rate": float(r[8]) if r[8] is not None else None,
+            "start_time": _iso(r[5]) + "Z" if r[5] else None,
+            "end_time": _iso(r[6]) + "Z" if r[6] else None,
+            "timestamp": _iso(r[4]),
+        })
+
+    # 2. Lent rentals
+    lent_rows = db.execute(
+        text("""
+            SELECT rt.rentalid, l.title, l.photourl, rt.status,
+                   COALESCE(rt.endtime, rt.starttime) AS event_time,
+                   rt.starttime, rt.endtime, b.name AS borrower_name, l.hourlyrate
+            FROM rentals rt
+            JOIN listings l ON l.listingid = rt.listingid
+            JOIN users b ON b.userid = rt.borrowerid
+            WHERE rt.lenderid = :me
+        """),
+        {"me": user.userid},
+    ).fetchall()
+    for r in lent_rows:
+        events.append({
+            "id": f"lent_{r[0]}",
+            "category": "lent",
+            "title": r[1],
+            "subtitle": f"Rented out to {r[7]}",
+            "photo_url": r[2] or "",
+            "status": r[3] or "complete",
+            "hourly_rate": float(r[8]) if r[8] is not None else None,
+            "start_time": _iso(r[5]) + "Z" if r[5] else None,
+            "end_time": _iso(r[6]) + "Z" if r[6] else None,
+            "timestamp": _iso(r[4]),
+        })
+
+    # 3. Listings posted
+    listing_rows = db.execute(
+        text("""
+            SELECT l.listingid, l.title, l.photourl, l.status, l.postedat, l.campus, l.hourlyrate
+            FROM listings l
+            WHERE l.userid = :me
+        """),
+        {"me": user.userid},
+    ).fetchall()
+    for r in listing_rows:
+        events.append({
+            "id": f"listing_{r[0]}",
+            "category": "listing",
+            "title": r[1],
+            "subtitle": f"Posted listing ({r[5]} Campus)",
+            "photo_url": r[2] or "",
+            "status": r[3] or "available",
+            "hourly_rate": float(r[6]) if r[6] is not None else None,
+            "start_time": None,
+            "end_time": None,
+            "timestamp": _iso(r[4]),
+        })
+
+    # 4. Rental requests made
+    request_rows = db.execute(
+        text("""
+            SELECT rr.requestid, l.title, l.photourl, rr.status, rr.requestedat, o.name AS owner_name
+            FROM rental_requests rr
+            JOIN listings l ON l.listingid = rr.listingid
+            JOIN users o ON o.userid = l.userid
+            WHERE rr.borrowerid = :me
+        """),
+        {"me": user.userid},
+    ).fetchall()
+    for r in request_rows:
+        events.append({
+            "id": f"request_{r[0]}",
+            "category": "request",
+            "title": r[1],
+            "subtitle": f"Requested from {r[5]}",
+            "photo_url": r[2] or "",
+            "status": r[3] or "pending",
+            "hourly_rate": None,
+            "start_time": None,
+            "end_time": None,
+            "timestamp": _iso(r[4]),
+        })
+
+    if category and category.lower() != "all":
+        cat_lower = category.strip().lower()
+        events = [e for e in events if e["category"] == cat_lower]
+
+    events.sort(key=lambda e: e["timestamp"] or "", reverse=True)
+    return {"data": {"items": events}}
