@@ -155,7 +155,15 @@ class MyRequestsSectionState extends State<MyRequestsSection> {
             Column(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                _statusChip(r.isReturned ? 'returned' : r.status),
+                _statusChip(
+                  r.isReturned
+                      ? 'returned'
+                      : (r.status == 'approved' &&
+                              r.endTime != null &&
+                              !r.endTime!.isAfter(DateTime.now()))
+                          ? 'overdue'
+                          : r.status,
+                ),
                 if (r.status == 'approved' && r.threadId != null) ...[
                   const SizedBox(height: 8),
                   OutlinedButton.icon(
@@ -209,9 +217,14 @@ class MyRequestsSectionState extends State<MyRequestsSection> {
     }
     return [
       Text(
+        'Overdue',
+        key: Key('my_overdue_${r.requestId}'),
+        style: const TextStyle(color: Colors.red, fontSize: 13, fontWeight: FontWeight.bold),
+      ),
+      Text(
         'Ended ${formatEndTime(r.endTime!)} · Please return the item',
         key: Key('my_ended_${r.requestId}'),
-        style: const TextStyle(color: Colors.red, fontSize: 12, fontWeight: FontWeight.w600),
+        style: TextStyle(color: Colors.grey[700], fontSize: 12),
       ),
     ];
   }

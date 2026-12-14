@@ -96,13 +96,13 @@ class _ChatScreenState extends State<ChatScreen> {
     try {
       final token = await _token();
       ChatHeaderInfo? header = _header;
-      if (header == null) {
+      if (header == null || !header.isClosed) {
         final rawHeader = await _api.getHeader(
           token: token,
           threadId: widget.threadId,
         );
         header = ChatHeaderInfo(
-          otherUserId: null,
+          otherUserId: header?.otherUserId,
           otherUserName: rawHeader.otherUserName,
           listingTitle: rawHeader.listingTitle,
           isClosed: rawHeader.isClosed,

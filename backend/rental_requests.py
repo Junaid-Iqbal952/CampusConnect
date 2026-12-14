@@ -275,12 +275,13 @@ def complete_rental(
     Either way, in one transaction: the rental becomes complete and the listing
     goes back to available (back in the feed, can be requested again)."""
     row = db.execute(
-        text("SELECT listingid FROM rental_requests WHERE requestid = :id"),
+        text("SELECT listingid, borrowerid FROM rental_requests WHERE requestid = :id"),
         {"id": request_id},
     ).fetchone()
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=MSG_REQUEST_NOT_FOUND)
     listing = _get_listing_or_404(db, row[0])
+    borrower_id = row[1]
     if listing.userid != user.userid:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=MSG_NOT_YOUR_RENTAL)
 
@@ -314,7 +315,13 @@ def complete_rental(
         text(f"UPDATE listings SET status = '{LISTING_AVAILABLE}' WHERE listingid = :listing"),
         {"listing": listing.listingid},
     )
-    # SCRUM-36 (Ayesha): close the chat for both people here, before the commit.
+    db.execute(
+        text("""
+            UPDATE chat_threads SET isclosed = :closed
+            WHERE listingid = :listing AND borrowerid = :borrower
+        """),
+        {"closed": True, "listing": listing.listingid, "borrower": borrower_id},
+    )
     db.commit()
 
     message = MSG_RETURNED_EARLY if returned_early else MSG_COLLECTED
