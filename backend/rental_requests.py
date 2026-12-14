@@ -42,6 +42,8 @@ REQUEST_DECLINED = "declined"
 LISTING_AVAILABLE = "available"
 LISTING_ACTIVE = "active"    # SCRUM-49: rented out, hidden from the feed
 RENTAL_ACTIVE = "active"     # rentalstatus = active / overdue / complete
+RENTAL_OVERDUE = "overdue"
+RENTAL_COMPLETE = "complete"
 
 MSG_LISTING_NOT_FOUND = "Listing not found"
 MSG_OWN_LISTING = "You can't request your own listing"
@@ -55,6 +57,10 @@ MSG_ALREADY_APPROVED = "You already approved a request for this item"
 MSG_APPROVED = "Request approved"
 MSG_END_IN_PAST = "The end date and time must be in the future"
 MSG_END_TOO_LATE = "The end date is longer than this item's maximum rental duration ({days} days)"
+MSG_NOT_YOUR_RENTAL = "Only the item's owner can close the rental"
+MSG_NO_OPEN_RENTAL = "This rental is already closed"
+MSG_RETURNED_EARLY = "Marked as returned. {item} is available to rent again"
+MSG_COLLECTED = "Rental closed. {item} is available to rent again"
 
 
 def _get_listing_or_404(db: Session, listing_id: int) -> Listing:
@@ -173,10 +179,13 @@ def approve_request(
     if (listing.status or LISTING_AVAILABLE) != LISTING_AVAILABLE:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=MSG_NOT_AVAILABLE)
 
+    # A finished rental (SCRUM-41/43) doesn't count: the item can be rented again.
     already_approved = db.execute(
         text(f"""
-            SELECT requestid FROM rental_requests
-            WHERE listingid = :listing AND status = '{REQUEST_APPROVED}'
+            SELECT r.requestid FROM rental_requests r
+            JOIN rentals rt ON rt.requestid = r.requestid
+            WHERE r.listingid = :listing AND r.status = '{REQUEST_APPROVED}'
+              AND rt.status IN ('{RENTAL_ACTIVE}', '{RENTAL_OVERDUE}')
         """),
         {"listing": listing_id},
     ).scalar()
@@ -251,6 +260,74 @@ def approve_request(
     }
 
 
+# ---------- SCRUM-41 + SCRUM-43: the lender closes the rental ----------
+
+@router.post("/requests/{request_id}/complete")
+def complete_rental(
+    request_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """The owner confirms they have the item back.
+    SCRUM-41: before the end time ("Returned early") the countdown stops and the
+              rental's end time becomes now, so history shows when it really ended.
+    SCRUM-43: after the end time ("Item collected") it just closes the rental.
+    Either way, in one transaction: the rental becomes complete and the listing
+    goes back to available (back in the feed, can be requested again)."""
+    row = db.execute(
+        text("SELECT listingid FROM rental_requests WHERE requestid = :id"),
+        {"id": request_id},
+    ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=MSG_REQUEST_NOT_FOUND)
+    listing = _get_listing_or_404(db, row[0])
+    if listing.userid != user.userid:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=MSG_NOT_YOUR_RENTAL)
+
+    rental = db.execute(
+        text(f"""
+            SELECT rentalid, endtime FROM rentals
+            WHERE requestid = :id AND status IN ('{RENTAL_ACTIVE}', '{RENTAL_OVERDUE}')
+        """),
+        {"id": request_id},
+    ).fetchone()
+    if rental is None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=MSG_NO_OPEN_RENTAL)
+    rental_id, end_time = rental[0], rental[1]
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+    if isinstance(end_time, str):  # SQLite (tests) gives text
+        end_time = datetime.fromisoformat(end_time)
+    returned_early = end_time is not None and now < end_time
+
+    if returned_early:
+        db.execute(
+            text(f"UPDATE rentals SET status = '{RENTAL_COMPLETE}', endtime = :now WHERE rentalid = :id"),
+            {"now": now, "id": rental_id},
+        )
+    else:
+        db.execute(
+            text(f"UPDATE rentals SET status = '{RENTAL_COMPLETE}' WHERE rentalid = :id"),
+            {"id": rental_id},
+        )
+    db.execute(
+        text(f"UPDATE listings SET status = '{LISTING_AVAILABLE}' WHERE listingid = :listing"),
+        {"listing": listing.listingid},
+    )
+    # SCRUM-36 (Ayesha): close the chat for both people here, before the commit.
+    db.commit()
+
+    message = MSG_RETURNED_EARLY if returned_early else MSG_COLLECTED
+    return {
+        "request_id": request_id,
+        "rental_id": rental_id,
+        "rental_status": RENTAL_COMPLETE,
+        "returned_early": returned_early,
+        "listing_status": LISTING_AVAILABLE,
+        "message": message.format(item=listing.title),
+    }
+
+
 # ---------- SCRUM-38: owner sees all pending requests ----------
 
 def _iso(value) -> str:
@@ -281,7 +358,8 @@ def incoming_requests(
             FROM rental_requests r
             JOIN listings l ON l.listingid = r.listingid
             JOIN users u ON u.userid = r.borrowerid
-            LEFT JOIN rentals rt ON rt.requestid = r.requestid AND rt.status = '{RENTAL_ACTIVE}'
+            LEFT JOIN rentals rt ON rt.requestid = r.requestid
+                 AND rt.status IN ('{RENTAL_ACTIVE}', '{RENTAL_OVERDUE}')
             WHERE l.userid = :owner
               AND (
                 (r.status = '{REQUEST_PENDING}'
@@ -327,14 +405,16 @@ def outgoing_requests(
         text(f"""
             SELECT r.requestid, r.listingid, l.title, l.photourl,
                    o.name, r.status, r.requestedat,
-                   rt.endtime,
+                   CASE WHEN rt.status IN ('{RENTAL_ACTIVE}', '{RENTAL_OVERDUE}')
+                        THEN rt.endtime END AS endtime,
                    (SELECT MAX(t.threadid) FROM chat_threads t
                      WHERE t.listingid = r.listingid AND t.borrowerid = r.borrowerid
-                       AND COALESCE(t.isclosed, false) = false) AS threadid
+                       AND COALESCE(t.isclosed, false) = false) AS threadid,
+                   rt.status AS rentalstatus
             FROM rental_requests r
             JOIN listings l ON l.listingid = r.listingid
             JOIN users o ON o.userid = l.userid
-            LEFT JOIN rentals rt ON rt.requestid = r.requestid AND rt.status = '{RENTAL_ACTIVE}'
+            LEFT JOIN rentals rt ON rt.requestid = r.requestid
             WHERE r.borrowerid = :me
             ORDER BY r.requestedat DESC, r.requestid DESC
         """),
@@ -353,6 +433,8 @@ def outgoing_requests(
             # Only for an approved request with an active rental (else null):
             "end_time": (_iso(row[7]) + "Z") if row[7] is not None else None,
             "thread_id": row[8] if row[5] == REQUEST_APPROVED else None,
+            # SCRUM-41/43: "complete" once the owner has the item back (else active/overdue/null)
+            "rental_status": row[9],
         }
         for row in rows
     ]

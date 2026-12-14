@@ -84,6 +84,10 @@ class OutgoingRequest {
   final DateTime requestedAt; // local time
   final DateTime? endTime; // approved only (local time)
   final int? threadId; // approved only: the chat with the owner
+  final String? rentalStatus; // approved only: "active" / "overdue" / "complete"
+
+  /// SCRUM-41/43: the owner has confirmed they got the item back.
+  bool get isReturned => rentalStatus == 'complete';
 
   OutgoingRequest({
     required this.requestId,
@@ -95,6 +99,7 @@ class OutgoingRequest {
     required this.requestedAt,
     this.endTime,
     this.threadId,
+    this.rentalStatus,
   });
 
   factory OutgoingRequest.fromJson(Map<String, dynamic> j) {
@@ -114,6 +119,7 @@ class OutgoingRequest {
       requestedAt: utc(j['requested_at']) ?? DateTime.now(),
       endTime: utc(j['end_time']),
       threadId: j['thread_id'] is int ? j['thread_id'] as int : null,
+      rentalStatus: j['rental_status']?.toString(),
     );
   }
 }
@@ -173,6 +179,20 @@ class RentalRequestApi {
       return declined > 0
           ? '$base. $declined other request${declined == 1 ? '' : 's'} declined.'
           : '$base.';
+    }
+    throw _error(res);
+  }
+
+  /// SCRUM-41 + SCRUM-43: the owner confirms they have the item back.
+  /// The rental becomes complete and the item is available to rent again.
+  /// Returns the message to show.
+  Future<String> completeRental({required String token, required int requestId}) async {
+    final res = await _call(() => _client.post(
+          Uri.parse('$apiBaseUrl/requests/$requestId/complete'),
+          headers: {'Authorization': 'Bearer $token'},
+        ));
+    if (res.statusCode == 200) {
+      return _decode(res.body)['message']?.toString() ?? 'Rental closed';
     }
     throw _error(res);
   }

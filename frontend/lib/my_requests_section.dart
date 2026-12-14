@@ -155,7 +155,7 @@ class MyRequestsSectionState extends State<MyRequestsSection> {
             Column(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                _statusChip(r.status),
+                _statusChip(r.isReturned ? 'returned' : r.status),
                 if (r.status == 'approved' && r.threadId != null) ...[
                   const SizedBox(height: 8),
                   OutlinedButton.icon(
@@ -179,6 +179,16 @@ class MyRequestsSectionState extends State<MyRequestsSection> {
 
   /// For an accepted request: when the rental ends (or that it has ended).
   List<Widget> _rentalLine(OutgoingRequest r) {
+    // SCRUM-41/43: the owner confirmed they have the item back.
+    if (r.status == 'approved' && r.isReturned) {
+      return [
+        Text(
+          'Rental complete · Item returned',
+          key: Key('my_returned_${r.requestId}'),
+          style: TextStyle(color: Colors.blue[800], fontSize: 12, fontWeight: FontWeight.w600),
+        ),
+      ];
+    }
     if (r.status != 'approved' || r.endTime == null) return const [];
     if (r.endTime!.isAfter(DateTime.now())) {
       return [
@@ -211,6 +221,7 @@ class MyRequestsSectionState extends State<MyRequestsSection> {
     final (String label, Color text, Color background) = switch (status) {
       'approved' => ('Accepted', Colors.green[800]!, Colors.green[50]!),
       'declined' => ('Rejected', Colors.red[700]!, Colors.red[50]!),
+      'returned' => ('Returned', Colors.blue[800]!, Colors.blue[50]!),
       _ => ('Pending', Colors.grey[800]!, Colors.grey[200]!),
     };
     return Container(
