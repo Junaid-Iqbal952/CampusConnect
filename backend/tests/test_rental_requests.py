@@ -451,13 +451,14 @@ def test_borrower_sees_pending_request_with_details(client, db_session):
     item = items[0]
     assert set(item) == {
         "request_id", "listing_id", "listing_name", "listing_photo", "owner_name",
-        "status", "requested_at", "end_time", "thread_id",
+        "status", "requested_at", "end_time", "thread_id", "rental_status",
     }
     assert item["request_id"] == request_id
     assert item["listing_name"] == "Casio calculator"
     assert item["owner_name"] == "Ali Khan"
     assert item["status"] == "pending"
     assert item["end_time"] is None and item["thread_id"] is None
+    assert item["rental_status"] is None  # not approved, so no rental yet
 
 
 def test_accepted_and_rejected_show_for_each_borrower(client, db_session):
@@ -488,3 +489,114 @@ def test_requests_are_newest_first_and_only_mine(client, db_session):
 
 def test_must_be_logged_in_to_see_my_requests(client):
     assert client.get("/requests/outgoing").status_code == 401
+
+
+# ---------------- SCRUM-41 + SCRUM-43: the lender closes the rental ----------------
+
+def complete(client, token, request_id):
+    return client.post(f"/requests/{request_id}/complete", headers=auth(token) if token else {})
+
+
+def rented_out(client, db, end_time=None):
+    """Owner approves the borrower's request: the item is rented out (Active)."""
+    owner, borrower, listing = setup(client, db)
+    request_id = send(client, borrower, listing)
+    assert approve(client, owner, request_id, end_time).status_code == 200
+    return owner, borrower, listing, request_id
+
+
+def end_rental_in_the_past(db, request_id, hours_ago=2):
+    """Pretend the end time already passed (approve only accepts future times)."""
+    past = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=hours_ago)
+    db.execute(text("UPDATE rentals SET endtime = :t WHERE requestid = :id"), {"t": past, "id": request_id})
+    db.commit()
+
+
+def test_SCRUM_43_item_collected_after_the_end_time(client, db_session):
+    owner, _, listing, request_id = rented_out(client, db_session)
+    end_rental_in_the_past(db_session, request_id)
+
+    res = complete(client, owner, request_id)
+    assert res.status_code == 200
+    assert res.json()["returned_early"] is False
+    assert "available to rent again" in res.json()["message"]
+
+    rental = rental_rows(db_session)[0]
+    assert rental[6] == "complete"
+    assert listing_status(db_session, listing) == "available"
+
+
+def test_SCRUM_41_returned_early_stops_the_rental_now(client, db_session):
+    owner, _, listing, request_id = rented_out(client, db_session, in_hours(24))
+
+    res = complete(client, owner, request_id)
+    assert res.status_code == 200
+    assert res.json()["returned_early"] is True
+    assert res.json()["message"].startswith("Marked as returned")
+
+    rental = rental_rows(db_session)[0]
+    assert rental[6] == "complete"
+    # The end time is now "when it was returned", not tomorrow.
+    end = as_datetime(rental[5])
+    assert end <= datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(seconds=5)
+    assert listing_status(db_session, listing) == "available"
+
+
+def test_closed_rental_leaves_requests_and_item_is_back_in_the_feed(client, db_session):
+    owner, _, listing, request_id = rented_out(client, db_session)
+    complete(client, owner, request_id)
+
+    assert incoming(client, owner) == []
+    feed = client.get("/listings", headers=auth(owner)).json()["data"]["items"]
+    assert listing in [item["id"] for item in feed]
+
+
+def test_borrower_sees_the_rental_as_complete(client, db_session):
+    owner, borrower, _, request_id = rented_out(client, db_session)
+    before = outgoing(client, borrower)[0]
+    assert before["rental_status"] == "active"
+    assert before["end_time"] is not None
+
+    complete(client, owner, request_id)
+    after = outgoing(client, borrower)[0]
+    assert after["status"] == "approved"
+    assert after["rental_status"] == "complete"
+    assert after["end_time"] is None  # no countdown any more
+
+
+def test_item_can_be_rented_again_after_it_is_returned(client, db_session):
+    owner, borrower, listing, request_id = rented_out(client, db_session)
+    complete(client, owner, request_id)
+
+    borrower_2, _ = signup_and_login(client, BORROWER_2)
+    second = send(client, borrower_2, listing)
+    res = approve(client, owner, second)
+    assert res.status_code == 200
+    assert listing_status(db_session, listing) == "active"
+    assert len(rental_rows(db_session)) == 2
+
+
+def test_only_the_owner_can_close_the_rental(client, db_session):
+    _, borrower, listing, request_id = rented_out(client, db_session)
+    res = complete(client, borrower, request_id)
+    assert res.status_code == 403
+    assert listing_status(db_session, listing) == "active"
+
+
+def test_cannot_close_a_rental_twice_or_a_pending_request(client, db_session):
+    owner, _, _, request_id = rented_out(client, db_session)
+    assert complete(client, owner, request_id).status_code == 200
+    assert complete(client, owner, request_id).status_code == 409
+
+    # A request that was never approved has no rental to close.
+    owner_id = rental_rows(db_session)[0][3]
+    new_listing = add_listing(db_session, owner_id, title="Lab coat")
+    borrower_2, _ = signup_and_login(client, BORROWER_2)
+    pending = send(client, borrower_2, new_listing)
+    assert complete(client, owner, pending).status_code == 409
+
+
+def test_close_missing_request_is_404_and_needs_login(client, db_session):
+    owner, _, _, request_id = rented_out(client, db_session)
+    assert complete(client, owner, 99999).status_code == 404
+    assert complete(client, None, request_id).status_code == 401

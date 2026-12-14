@@ -86,6 +86,56 @@ class PendingRequestsSectionState extends State<PendingRequestsSection> {
     }
   }
 
+  bool _closing = false; // stops a double tap while the request is sent
+
+  /// SCRUM-41 ("Returned early") + SCRUM-43 ("Item collected"): after a
+  /// confirmation, the rental is closed and the item is available again.
+  Future<void> _closeRental(IncomingRequest r, {required bool ended}) async {
+    if (_closing) return;
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(ended ? 'Item collected?' : 'Returned early?'),
+        content: Text(
+          'Confirm you have ${r.listingName} back from ${r.borrowerName}. '
+          'The rental ends now and ${r.listingName} becomes available to rent again.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const Key('confirm_close_rental'),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            style: FilledButton.styleFrom(backgroundColor: AppStyles.primaryColor),
+            child: const Text('Yes, I have it'),
+          ),
+        ],
+      ),
+    );
+    if (sure != true || !mounted) return;
+
+    final token = (await SharedPreferences.getInstance()).getString('auth_token');
+    if (token == null || !mounted) return;
+    setState(() => _closing = true);
+    try {
+      final message = await _api.completeRental(token: token, requestId: r.requestId);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+      await reload();
+      widget.onApproved?.call(); // My Listings: the item is no longer Active
+    } on SessionExpiredException catch (e) {
+      if (!mounted) return;
+      await clearSessionAndGoToWelcome(context, message: e.message);
+    } on AuthException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    } finally {
+      if (mounted) setState(() => _closing = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) {
@@ -224,10 +274,24 @@ class PendingRequestsSectionState extends State<PendingRequestsSection> {
                       if (mounted) setState(() {});
                     },
                   ),
+                  // SCRUM-41: the borrower brought it back before the end time.
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      key: Key('returned_early_${r.requestId}'),
+                      onPressed: _closing ? null : () => _closeRental(r, ended: false),
+                      icon: const Icon(Icons.assignment_return_outlined, size: 18),
+                      label: const Text('Returned early'),
+                      style: TextButton.styleFrom(
+                        foregroundColor: AppStyles.primaryColor,
+                        padding: EdgeInsets.zero,
+                      ),
+                    ),
+                  ),
                 ]
                 // FR-4.2: once the time is up, the owner is told to collect the item.
                 // (Marking the rental overdue/complete is SCRUM-41/42/43.)
-                else if (r.endTime != null)
+                else if (r.endTime != null) ...[
                   Text(
                     'Ended ${formatEndTime(r.endTime!)} · Collect your item!',
                     key: Key('collect_${r.requestId}'),
@@ -237,6 +301,18 @@ class PendingRequestsSectionState extends State<PendingRequestsSection> {
                       fontWeight: FontWeight.w600,
                     ),
                   ),
+                  // SCRUM-43: once collected, close the rental.
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: FilledButton.icon(
+                      key: Key('collected_${r.requestId}'),
+                      onPressed: _closing ? null : () => _closeRental(r, ended: true),
+                      icon: const Icon(Icons.check, size: 18),
+                      label: const Text('Item collected'),
+                      style: FilledButton.styleFrom(backgroundColor: Colors.green[700]),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
