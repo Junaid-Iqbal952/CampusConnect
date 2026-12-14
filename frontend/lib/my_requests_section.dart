@@ -5,6 +5,7 @@ import 'api_service.dart';
 import 'approve_request_dialog.dart' show formatEndTime;
 import 'auth_session.dart';
 import 'chat_screen.dart';
+import 'rental_countdown.dart';
 import 'rental_request_api.dart';
 import 'styles.dart';
 
@@ -185,6 +186,14 @@ class MyRequestsSectionState extends State<MyRequestsSection> {
           'Rental ends ${formatEndTime(r.endTime!)}',
           key: Key('my_end_${r.requestId}'),
           style: TextStyle(color: Colors.green[800], fontSize: 12, fontWeight: FontWeight.w600),
+        ),
+        // SCRUM-40: live countdown; at zero the card switches to "Ended ...".
+        RentalCountdown(
+          key: Key('my_countdown_${r.requestId}'),
+          endTime: r.endTime!,
+          onEnded: () {
+            if (mounted) setState(() {});
+          },
         ),
       ];
     }
