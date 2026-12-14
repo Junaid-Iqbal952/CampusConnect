@@ -5,6 +5,7 @@ import 'api_service.dart';
 import 'approve_request_dialog.dart';
 import 'auth_session.dart';
 import 'chat_screen.dart';
+import 'rental_countdown.dart';
 import 'rental_request_api.dart';
 import 'styles.dart';
 
@@ -209,11 +210,21 @@ class PendingRequestsSectionState extends State<PendingRequestsSection> {
               children: [
                 Text('Rented to ${r.borrowerName} (ERP ${r.borrowerErp})',
                     style: const TextStyle(fontWeight: FontWeight.w600)),
-                if (r.endTime != null && r.endTime!.isAfter(DateTime.now()))
+                if (r.endTime != null && r.endTime!.isAfter(DateTime.now())) ...[
                   Text(
                     'Until ${formatEndTime(r.endTime!)}',
                     style: TextStyle(color: Colors.grey[600], fontSize: 12),
-                  )
+                  ),
+                  // SCRUM-40: live countdown; when it hits zero the card
+                  // rebuilds and shows "Ended ... · Collect your item!".
+                  RentalCountdown(
+                    key: Key('countdown_${r.requestId}'),
+                    endTime: r.endTime!,
+                    onEnded: () {
+                      if (mounted) setState(() {});
+                    },
+                  ),
+                ]
                 // FR-4.2: once the time is up, the owner is told to collect the item.
                 // (Marking the rental overdue/complete is SCRUM-41/42/43.)
                 else if (r.endTime != null)
