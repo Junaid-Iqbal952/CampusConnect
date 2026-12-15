@@ -31,6 +31,7 @@ class IncomingRequest {
   final String status; // "pending" or "approved"
   final DateTime? endTime; // approved only: when the rental ends (local time)
   final int? threadId; // approved only: the chat with this borrower
+  final DateTime? expiresAt; // pending only: SCRUM-70, gone after this (local time)
 
   bool get isApproved => status == 'approved';
 
@@ -46,6 +47,7 @@ class IncomingRequest {
     this.status = 'pending',
     this.endTime,
     this.threadId,
+    this.expiresAt,
   });
 
   factory IncomingRequest.fromJson(Map<String, dynamic> j) {
@@ -69,6 +71,7 @@ class IncomingRequest {
       status: j['status']?.toString() ?? 'pending',
       endTime: utc(j['end_time']),
       threadId: j['thread_id'] is int ? j['thread_id'] as int : null,
+      expiresAt: utc(j['expires_at']),
     );
   }
 }
@@ -80,11 +83,12 @@ class OutgoingRequest {
   final String listingName;
   final String listingPhoto;
   final String ownerName;
-  final String status; // "pending" / "approved" / "declined"
+  final String status; // "pending" / "approved" / "declined" / "expired" (SCRUM-70)
   final DateTime requestedAt; // local time
   final DateTime? endTime; // approved only (local time)
   final int? threadId; // approved only: the chat with the owner
   final String? rentalStatus; // approved only: "active" / "overdue" / "complete"
+  final DateTime? expiresAt; // pending only: SCRUM-70, expires after this (local time)
 
   /// SCRUM-41/43: the owner has confirmed they got the item back.
   bool get isReturned => rentalStatus == 'complete';
@@ -100,6 +104,7 @@ class OutgoingRequest {
     this.endTime,
     this.threadId,
     this.rentalStatus,
+    this.expiresAt,
   });
 
   factory OutgoingRequest.fromJson(Map<String, dynamic> j) {
@@ -120,6 +125,7 @@ class OutgoingRequest {
       endTime: utc(j['end_time']),
       threadId: j['thread_id'] is int ? j['thread_id'] as int : null,
       rentalStatus: j['rental_status']?.toString(),
+      expiresAt: utc(j['expires_at']),
     );
   }
 }

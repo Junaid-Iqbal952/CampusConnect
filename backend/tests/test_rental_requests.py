@@ -342,6 +342,7 @@ def test_owner_sees_all_pending_requests_with_details(client, db_session):
     assert set(items[0]) == {
         "request_id", "listing_id", "listing_name", "listing_photo", "max_duration",
         "borrower_name", "borrower_erp", "status", "requested_at", "end_time", "thread_id",
+        "expires_at",
     }
     assert items[0]["listing_id"] == listing
     assert items[0]["listing_name"] == "Casio calculator"
@@ -451,7 +452,7 @@ def test_borrower_sees_pending_request_with_details(client, db_session):
     item = items[0]
     assert set(item) == {
         "request_id", "listing_id", "listing_name", "listing_photo", "owner_name",
-        "status", "requested_at", "end_time", "thread_id", "rental_status",
+        "status", "requested_at", "end_time", "thread_id", "rental_status", "expires_at",
     }
     assert item["request_id"] == request_id
     assert item["listing_name"] == "Casio calculator"
@@ -600,3 +601,84 @@ def test_close_missing_request_is_404_and_needs_login(client, db_session):
     owner, _, _, request_id = rented_out(client, db_session)
     assert complete(client, owner, 99999).status_code == 404
     assert complete(client, None, request_id).status_code == 401
+
+
+# ---------------- SCRUM-70: pending requests expire after 3 days with no reply ----------------
+
+from rental_requests import MSG_EXPIRED, REQUEST_EXPIRY_DAYS  # noqa: E402
+
+
+def make_old(db, request_id, days=REQUEST_EXPIRY_DAYS, extra_hours=1):
+    """Pretend the request was sent `days` (+ a bit) ago."""
+    sent = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days, hours=extra_hours)
+    db.execute(text("UPDATE rental_requests SET requestedat = :t WHERE requestid = :id"),
+               {"t": sent, "id": request_id})
+    db.commit()
+
+
+def test_new_pending_request_says_when_it_expires(client, db_session):
+    owner, borrower, listing = setup(client, db_session)
+    send(client, borrower, listing)
+
+    mine = outgoing(client, borrower)[0]
+    theirs = incoming(client, owner)[0]
+    for item in (mine, theirs):
+        assert item["status"] == "pending"
+        expires = datetime.fromisoformat(item["expires_at"].replace("Z", ""))
+        in_3_days = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=3)
+        assert abs((expires - in_3_days).total_seconds()) < 60
+
+
+def test_old_request_shows_as_expired_to_the_borrower(client, db_session):
+    _, borrower, listing = setup(client, db_session)
+    request_id = send(client, borrower, listing)
+    make_old(db_session, request_id)
+
+    item = outgoing(client, borrower)[0]
+    assert item["status"] == "expired"
+    assert item["expires_at"] is None
+
+
+def test_request_just_under_3_days_is_still_pending(client, db_session):
+    owner, borrower, listing = setup(client, db_session)
+    request_id = send(client, borrower, listing)
+    make_old(db_session, request_id, days=2, extra_hours=23)
+
+    assert outgoing(client, borrower)[0]["status"] == "pending"
+    assert len(incoming(client, owner)) == 1
+
+
+def test_owner_no_longer_sees_an_expired_request_or_its_alert(client, db_session):
+    owner, borrower, listing = setup(client, db_session)
+    request_id = send(client, borrower, listing)
+    assert len(client.get("/notifications", headers=auth(owner)).json()) == 1
+    make_old(db_session, request_id)
+
+    assert incoming(client, owner) == []
+    assert client.get("/notifications", headers=auth(owner)).json() == []
+
+
+def test_owner_cannot_approve_an_expired_request(client, db_session):
+    owner, borrower, listing = setup(client, db_session)
+    request_id = send(client, borrower, listing)
+    make_old(db_session, request_id)
+
+    res = approve(client, owner, request_id)
+    assert res.status_code == 409
+    assert res.json()["detail"] == MSG_EXPIRED
+    assert listing_status(db_session, listing) == "available"
+
+
+def test_borrower_can_request_again_after_it_expires(client, db_session):
+    owner, borrower, listing = setup(client, db_session)
+    old = send(client, borrower, listing)
+    make_old(db_session, old)
+
+    status_res = client.get(f"/listings/{listing}/request-status", headers=auth(borrower)).json()
+    assert status_res["already_requested"] is False
+
+    new = send(client, borrower, listing)
+    assert approve(client, owner, new).status_code == 200
+    # The old one stays "expired" for the borrower; it isn't turned into "Rejected".
+    statuses = {i["request_id"]: i["status"] for i in outgoing(client, borrower)}
+    assert statuses == {old: "expired", new: "approved"}

@@ -197,6 +197,25 @@ class MyRequestsSectionState extends State<MyRequestsSection> {
         ),
       ];
     }
+    // SCRUM-70: no reply within 3 days.
+    if (r.status == 'pending' && r.expiresAt != null) {
+      return [
+        Text(
+          'No reply yet · expires ${formatEndTime(r.expiresAt!)}',
+          key: Key('my_expires_${r.requestId}'),
+          style: TextStyle(color: Colors.grey[600], fontSize: 12),
+        ),
+      ];
+    }
+    if (r.status == 'expired') {
+      return [
+        Text(
+          'The owner didn\'t reply in 3 days. You can request it again.',
+          key: Key('my_expired_${r.requestId}'),
+          style: TextStyle(color: Colors.orange[800], fontSize: 12),
+        ),
+      ];
+    }
     if (r.status != 'approved' || r.endTime == null) return const [];
     if (r.endTime!.isAfter(DateTime.now())) {
       return [
@@ -229,12 +248,13 @@ class MyRequestsSectionState extends State<MyRequestsSection> {
     ];
   }
 
-  /// Pending (grey) / Accepted (green) / Rejected (red).
+  /// Pending (grey) / Accepted (green) / Rejected (red) / Returned (blue) / Expired (orange).
   Widget _statusChip(String status) {
     final (String label, Color text, Color background) = switch (status) {
       'approved' => ('Accepted', Colors.green[800]!, Colors.green[50]!),
       'declined' => ('Rejected', Colors.red[700]!, Colors.red[50]!),
       'returned' => ('Returned', Colors.blue[800]!, Colors.blue[50]!),
+      'expired' => ('Expired', Colors.orange[800]!, Colors.orange[50]!),
       _ => ('Pending', Colors.grey[800]!, Colors.grey[200]!),
     };
     return Container(
