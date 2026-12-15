@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 
 from database import get_db
 from models import User
-from rental_requests import _iso
+from rental_requests import REQUEST_PENDING, _expiry_cutoff, _iso
 from session import get_current_user
 
 router = APIRouter(tags=["notifications"])
@@ -24,9 +24,11 @@ def list_notifications(
             JOIN listings l ON l.listingid = r.listingid
             JOIN users u ON u.userid = r.borrowerid
             WHERE n.userid = :me
+              -- SCRUM-70: no alert for a request that has expired
+              AND NOT (r.status = :pending AND r.requestedat < :cutoff)
             ORDER BY n.createdat DESC, n.notificationid DESC
         """),
-        {"me": user.userid},
+        {"me": user.userid, "pending": REQUEST_PENDING, "cutoff": _expiry_cutoff()},
     ).fetchall()
     return [
         {

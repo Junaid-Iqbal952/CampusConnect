@@ -351,6 +351,13 @@ class PendingRequestsSectionState extends State<PendingRequestsSection> {
                   'Requested ${formatEndTime(r.requestedAt)}',
                   style: TextStyle(color: Colors.grey[600], fontSize: 12),
                 ),
+                // SCRUM-70: unanswered requests expire after 3 days.
+                if (r.expiresAt != null)
+                  Text(
+                    'Expires ${formatEndTime(r.expiresAt!)} if you don\'t reply',
+                    key: Key('expires_${r.requestId}'),
+                    style: TextStyle(color: Colors.orange[800], fontSize: 12),
+                  ),
               ],
             ),
           ),

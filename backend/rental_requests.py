@@ -45,6 +45,13 @@ RENTAL_ACTIVE = "active"     # rentalstatus = active / overdue / complete
 RENTAL_OVERDUE = "overdue"
 RENTAL_COMPLETE = "complete"
 
+# SCRUM-70: a pending request with no reply for this long expires. It is worked
+# out when requests are read (no scheduler, no database change): the row stays
+# "pending" in the table, but the API reports it as "expired", the owner no
+# longer sees it, and the borrower can request the item again.
+REQUEST_EXPIRY_DAYS = 3
+STATUS_EXPIRED = "expired"  # only in API responses, not a database value
+
 MSG_LISTING_NOT_FOUND = "Listing not found"
 MSG_OWN_LISTING = "You can't request your own listing"
 MSG_NOT_AVAILABLE = "This item is no longer available"
@@ -57,10 +64,41 @@ MSG_ALREADY_APPROVED = "You already approved a request for this item"
 MSG_APPROVED = "Request approved"
 MSG_END_IN_PAST = "The end date and time must be in the future"
 MSG_END_TOO_LATE = "The end date is longer than this item's maximum rental duration ({days} days)"
+MSG_EXPIRED = f"This request expired after {REQUEST_EXPIRY_DAYS} days with no reply"
 MSG_NOT_YOUR_RENTAL = "Only the item's owner can close the rental"
 MSG_NO_OPEN_RENTAL = "This rental is already closed"
 MSG_RETURNED_EARLY = "Marked as returned. {item} is available to rent again"
 MSG_COLLECTED = "Rental closed. {item} is available to rent again"
+
+
+def _expiry_cutoff() -> datetime:
+    """Pending requests sent before this time have expired (UTC, like the database)."""
+    now = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+    return now - timedelta(days=REQUEST_EXPIRY_DAYS)
+
+
+def _as_datetime(value):
+    """Postgres gives a datetime, SQLite (tests) gives text."""
+    if value is None or isinstance(value, datetime):
+        return value
+    return datetime.fromisoformat(str(value).replace("T", " ").replace("Z", ""))
+
+
+def _is_expired(status_value, requested_at) -> bool:
+    requested = _as_datetime(requested_at)
+    return (
+        status_value == REQUEST_PENDING
+        and requested is not None
+        and requested < _expiry_cutoff()
+    )
+
+
+def _expires_at(requested_at):
+    """When a pending request expires, as ISO text in UTC ("...Z")."""
+    requested = _as_datetime(requested_at)
+    if requested is None:
+        return None
+    return (requested + timedelta(days=REQUEST_EXPIRY_DAYS)).isoformat() + "Z"
 
 
 def _get_listing_or_404(db: Session, listing_id: int) -> Listing:
@@ -75,9 +113,9 @@ def _my_pending_request_id(db: Session, listing_id: int, borrower_id: int):
         text(f"""
             SELECT requestid FROM rental_requests
             WHERE listingid = :listing AND borrowerid = :borrower
-              AND status = '{REQUEST_PENDING}'
+              AND status = '{REQUEST_PENDING}' AND requestedat >= :cutoff
         """),
-        {"listing": listing_id, "borrower": borrower_id},
+        {"listing": listing_id, "borrower": borrower_id, "cutoff": _expiry_cutoff()},
     ).scalar()
 
 
@@ -164,18 +202,21 @@ def approve_request(
     SCRUM-49: the rental starts now and ends at body.end_time; the listing
     becomes Active so it leaves the public listings page."""
     row = db.execute(
-        text("SELECT listingid, status FROM rental_requests WHERE requestid = :id"),
+        text("SELECT listingid, status, requestedat FROM rental_requests WHERE requestid = :id"),
         {"id": request_id},
     ).fetchone()
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=MSG_REQUEST_NOT_FOUND)
     listing_id, request_status_value = row[0], row[1]
+    request_expired = _is_expired(row[1], row[2])
 
     listing = _get_listing_or_404(db, listing_id)
     if listing.userid != user.userid:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=MSG_NOT_YOUR_LISTING)
     if request_status_value != REQUEST_PENDING:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=MSG_NOT_PENDING)
+    if request_expired:  # SCRUM-70
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=MSG_EXPIRED)
     if (listing.status or LISTING_AVAILABLE) != LISTING_AVAILABLE:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=MSG_NOT_AVAILABLE)
 
@@ -215,9 +256,9 @@ def approve_request(
         text(f"""
             UPDATE rental_requests SET status = '{REQUEST_DECLINED}'
             WHERE listingid = :listing AND requestid <> :id
-              AND status = '{REQUEST_PENDING}'
+              AND status = '{REQUEST_PENDING}' AND requestedat >= :cutoff
         """),
-        {"listing": listing_id, "id": request_id},
+        {"listing": listing_id, "id": request_id, "cutoff": _expiry_cutoff()},
     ).rowcount
     rental_id = db.execute(
         text(f"""
@@ -369,14 +410,14 @@ def incoming_requests(
                  AND rt.status IN ('{RENTAL_ACTIVE}', '{RENTAL_OVERDUE}')
             WHERE l.userid = :owner
               AND (
-                (r.status = '{REQUEST_PENDING}'
+                (r.status = '{REQUEST_PENDING}' AND r.requestedat >= :cutoff
                    AND COALESCE(l.status, '{LISTING_AVAILABLE}') = '{LISTING_AVAILABLE}')
                 OR
                 (r.status = '{REQUEST_APPROVED}' AND l.status = '{LISTING_ACTIVE}')
               )
             ORDER BY l.title, r.listingid, r.requestedat DESC, r.requestid DESC
         """),
-        {"owner": user.userid},
+        {"owner": user.userid, "cutoff": _expiry_cutoff()},
     ).fetchall()
 
     return [
@@ -393,6 +434,8 @@ def incoming_requests(
             # Only for an approved request (else null):
             "end_time": (_iso(row[9]) + "Z") if row[9] is not None else None,
             "thread_id": row[10],
+            # SCRUM-70: pending only; it disappears after this time
+            "expires_at": _expires_at(row[8]) if row[7] == REQUEST_PENDING else None,
         }
         for row in rows
     ]
@@ -435,7 +478,13 @@ def outgoing_requests(
             "listing_name": row[2],
             "listing_photo": row[3] or "",
             "owner_name": row[4],
-            "status": row[5],  # pending / approved / declined
+            # pending / approved / declined, or "expired" (SCRUM-70: no reply in 3 days)
+            "status": STATUS_EXPIRED if _is_expired(row[5], row[6]) else row[5],
+            "expires_at": (
+                _expires_at(row[6])
+                if row[5] == REQUEST_PENDING and not _is_expired(row[5], row[6])
+                else None
+            ),
             "requested_at": _iso(row[6]),
             # Only for an approved request with an active rental (else null):
             "end_time": (_iso(row[7]) + "Z") if row[7] is not None else None,
