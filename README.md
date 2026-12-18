@@ -210,6 +210,3 @@ The widget tests use fake APIs, so the backend does not need to be running.
 | `SMTP_USER and SMTP_PASS must be set` | Fill them in `.env`, or set `SMTP_ENABLED=false` to print codes in the terminal |
 | Photo upload fails | Check `CLOUDINARY_URL` in `.env` |
 | App shows network errors | Make sure the backend terminal is still running on port 8000 |
-| "You were logged in on another device" | Expected: one-device login. Log in again on this device |
-
-More backend details (every endpoint, request and response) are in [`backend/README.md`](backend/README.md) and at http://127.0.0.1:8000/docs while the server runs.
