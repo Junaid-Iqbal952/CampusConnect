@@ -210,3 +210,5 @@ The widget tests use fake APIs, so the backend does not need to be running.
 | `SMTP_USER and SMTP_PASS must be set` | Fill them in `.env`, or set `SMTP_ENABLED=false` to print codes in the terminal |
 | Photo upload fails | Check `CLOUDINARY_URL` in `.env` |
 | App shows network errors | Make sure the backend terminal is still running on port 8000 |
+
+Note: .env content uploaded to drive
